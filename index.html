@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="hu">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#111313">
+    <meta name="description" content="Offline is működő koncert-timing és setlist kezelő.">
+    <title>Timingg — show control</title>
+    <link rel="manifest" href="./manifest.json">
+    <link rel="icon" href="./icon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="./" aria-label="Timingg kezdőlap">
+          <img class="brand-mark" src="./icon.svg" alt="" aria-hidden="true">
+          <span>timin<span>g</span><span class="brand-last-g">g</span><span class="brand-dot">.</span></span>
+        </a>
+        <div class="topbar-actions">
+          <span class="save-status" id="save-status"><span class="status-dot"></span> Mentve ezen az eszközön</span>
+          <button class="button button-quiet" id="import-export-button" type="button" aria-expanded="false" aria-controls="text-panel">Szöveges timing</button>
+          <button class="button button-share" id="share-button" type="button">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 10.8 12.6 8m-5.1 3.2 5.1 2.8M7 12.5a2 2 0 1 1-2-2 2 2 0 0 1 2 2ZM14.8 6.5a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm0 8.9a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z"/></svg>
+            Link másolása
+          </button>
+        </div>
+      </header>
+
+      <main class="dashboard">
+        <section class="panel timing-panel" aria-labelledby="timing-heading">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">MAI MENETREND</p>
+              <h1 id="timing-heading">Timing</h1>
+            </div>
+            <button class="icon-button add-button" id="add-block" type="button" aria-label="Új blokk hozzáadása" title="Új blokk hozzáadása">+</button>
+          </div>
+
+          <div class="event-fields">
+            <label class="field-label" for="event-name">Nap / esemény neve</label>
+            <input id="event-name" class="text-input event-name" type="text" maxlength="80" placeholder="pl. Fesztivál — szombat">
+            <div class="date-time-fields">
+              <label class="field">
+                <span>Dátum</span>
+                <input id="event-date" class="text-input" type="date">
+              </label>
+              <label class="field">
+                <span>Kezdés</span>
+                <input id="event-start" class="text-input" type="time">
+              </label>
+              <label class="field">
+                <span>Időzóna (IANA)</span>
+                <input id="event-timezone" class="text-input" type="text" maxlength="64" placeholder="Europe/Budapest" spellcheck="false">
+              </label>
+              <label class="field">
+                <span>Piros jelzés (perc)</span>
+                <input id="alert-minutes" class="text-input" type="number" min="0" max="1440" step="1" inputmode="numeric">
+              </label>
+            </div>
+          </div>
+
+          <div class="schedule-tabs" role="tablist" aria-label="Bal oldali nézet">
+            <button class="schedule-tab" id="blocks-tab" type="button" role="tab" aria-selected="false" aria-controls="blocks-view" data-view="blocks">Blokkok</button>
+            <button class="schedule-tab is-selected" id="calendar-tab" type="button" role="tab" aria-selected="true" aria-controls="calendar-view" data-view="calendar">Napi naptár</button>
+          </div>
+          <section class="blocks-view" id="blocks-view" role="tabpanel" aria-labelledby="blocks-tab" hidden>
+            <div class="blocks-heading">
+              <span>BLOKKOK</span>
+              <span id="total-duration" class="total-duration">0 perc</span>
+            </div>
+            <ol class="block-list" id="block-list" aria-label="Timing blokkok"></ol>
+            <div class="empty-state" id="empty-state">
+              <span class="empty-icon" aria-hidden="true">↳</span>
+              <p>Még nincs blokk a timingban.</p>
+              <button class="text-button" id="empty-add" type="button">Adj hozzá egyet</button>
+              <span class="or-import">vagy illeszd be a kapott timingot</span>
+            </div>
+            <button class="add-block-wide" id="add-block-wide" type="button"><span aria-hidden="true">+</span> Blokk hozzáadása</button>
+            <p class="list-hint">Húzd a blokkokat az átrendezéshez, vagy használd a nyilakat.</p>
+          </section>
+          <section class="calendar-view" id="calendar-view" role="tabpanel" aria-labelledby="calendar-tab">
+            <div class="calendar-day-label" id="calendar-day-label"></div>
+            <div class="calendar-scroll" id="calendar-scroll" aria-label="Napi időbeosztás">
+              <div class="calendar-content" id="calendar-content"></div>
+            </div>
+            <p class="calendar-hint">Húzd a blokkot az áthelyezéshez, a felső vagy alsó szélét az időtartamhoz.</p>
+          </section>
+        </section>
+
+        <section class="panel clock-panel" aria-labelledby="clock-heading">
+          <div class="clock-topline">
+            <span class="live-pill"><span class="live-dot"></span><span id="phase-label">KÉSZENLÉT</span></span>
+            <span class="clock-date" id="clock-date">—</span>
+          </div>
+          <div class="clock-current-time" id="current-time" aria-label="Pontos idő">00:00:00</div>
+          <div class="clock-rule"></div>
+          <div class="active-block-label" id="clock-heading">KÖVETKEZŐ BLOKK</div>
+          <h2 class="active-block-name" id="active-block-name">Állítsd össze a timingot</h2>
+          <p class="block-position" id="block-position">A pontos idő alapján követi a menetrendet</p>
+          <div class="countdown-wrap" id="countdown-wrap" data-state="idle" role="timer" aria-live="off">
+            <span class="countdown-label" id="countdown-label">HÁTRALÉVŐ IDŐ</span>
+            <div class="countdown" id="countdown">00:00</div>
+          </div>
+          <div class="progress-section">
+            <div class="progress-caption"><span>AKTUÁLIS BLOKK</span><span id="progress-percent">0%</span></div>
+            <div class="progress-track" id="block-progress" role="progressbar" aria-label="Az aktuális blokk eltelt ideje" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-state="idle">
+              <div class="progress-fill" id="progress-fill"></div>
+            </div>
+          </div>
+          <div class="compact-current-note" id="compact-current-note"></div>
+          <div class="clock-metrics">
+            <div class="metric">
+              <span>ELTELT</span>
+              <strong id="elapsed-time">00:00</strong>
+            </div>
+            <div class="metric-divider"></div>
+            <div class="metric">
+              <span>ÖSSZIDŐ</span>
+              <strong id="total-time-clock">00:00</strong>
+            </div>
+            <div class="metric">
+              <span>VÉGE</span>
+              <strong id="end-time">—</strong>
+            </div>
+          </div>
+          <div class="clock-footer">
+            <label class="toggle-control" for="keep-awake">
+              <span class="toggle"><input id="keep-awake" type="checkbox" checked><span class="toggle-track"></span></span>
+              <span>Képernyő ébren tartása</span>
+            </label>
+            <div class="clock-tools">
+              <label class="toggle-control vibration-toggle" for="vibration">
+                <span class="toggle"><input id="vibration" type="checkbox"><span class="toggle-track"></span></span>
+                <span>Rezgés</span>
+              </label>
+              <button class="icon-button fullscreen-button" id="fullscreen-button" type="button" aria-label="Teljes képernyő" title="Teljes képernyő">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4"/></svg>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <aside class="panel notes-panel" aria-labelledby="notes-heading">
+          <div class="panel-heading notes-heading">
+            <div>
+              <p class="eyebrow">SZÍNPADI SEGÉDLET</p>
+              <h2 id="notes-heading">Produkciós jegyzetek</h2>
+            </div>
+            <span class="notes-count" id="notes-count">0</span>
+          </div>
+          <section class="notes-view" id="notes-view">
+            <div class="notes-current" id="notes-current"></div>
+            <div class="notes-next" id="notes-next"></div>
+            <div class="notes-tip">
+              <span class="notes-tip-icon" aria-hidden="true">i</span>
+              <p>A beállás és a koncert jegyzeteit külön-külön, az adott blokk bal oldali kártyáján szerkesztheted.</p>
+            </div>
+          </section>
+        </aside>
+      </main>
+
+      <section class="text-panel" id="text-panel" hidden aria-labelledby="text-panel-heading">
+        <div class="text-panel-heading">
+          <div>
+            <p class="eyebrow">BEILLESZTÉS ÉS EXPORT</p>
+            <h2 id="text-panel-heading">Timing szövegből</h2>
+          </div>
+          <button class="icon-button close-text-panel" id="close-text-panel" type="button" aria-label="Bezárás">×</button>
+        </div>
+        <p class="text-panel-description">Időponttartományos sort is beilleszthetsz (például <code>10:10-12:05 Zenekar beállás</code>), vagy ezt a részletes formátumot használhatod: <code>Blokk neve | kezdés | vége | jegyzet</code>.</p>
+        <textarea id="timing-text" spellcheck="false" aria-label="Timing szöveges formátumban" placeholder="Nap: Nyári fesztivál&#10;Dátum: 2026-06-20&#10;Kezdés: 18:00&#10;&#10;Kapunyitás | 17:30 | 18:00 | Kapunyitás előkészítése&#10;Első zenekar | 18:00 | 18:45 | Gitár a bal oldalon"></textarea>
+        <div class="text-panel-actions">
+          <button class="button button-quiet" id="copy-text-button" type="button">Szöveg másolása</button>
+          <button class="button button-share" id="import-text-button" type="button">Timing betöltése</button>
+        </div>
+      </section>
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+      <footer class="app-footer">KONCERT-TIMING <span>·</span> OFFLINE-RA KÉSZÍTVE</footer>
+    </div>
+    <script src="./app.js" defer></script>
+  </body>
+</html>
