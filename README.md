@@ -26,7 +26,9 @@ Kapunyitás | 17:30 | 18:00 | Kapunyitás előkészítése
 Első produkció | 18:00 | 18:45 | Gitár a bal oldalon
 ```
 
-Egyszerű sorokat is be lehet illeszteni, például `18:00 - Kapunyitás` és `18:30 - Első zenekar (45 min)`, vagy teljes időtartományt: `10:10-12:05 Zenekar beállás`. A kezdés, vég és időtartam egymással szinkronban van; ha két blokk között szünet van, azt az időpontok közötti résként kezeli.
+Időtartományos sorok akkor is importálhatók, ha az időket elválasztó gondolatjel körül vannak szóközök, és a blokk neve kettőspont után áll, például `14:00 – 15:00: Bazski`. A sor végén lévő zárójeles megjegyzés a blokk jegyzetébe kerül. Továbbra is használható az exportált `Blokk neve | Kezdés | Vége | Jegyzet` forma, valamint az egyszerűbb `10:10-12:05 Zenekar beállás` és `18:30 - Első zenekar (45 min)` sor is. A kezdés, vég és időtartam egymással szinkronban van; ha két blokk között szünet van, azt az időpontok közötti résként kezeli, éjfél után pedig a következő napra folytatja.
+
+Az import nem hagy ki csendben egy fel nem ismert sort, és nem talál ki végidőt a hiányzó utolsó blokkhoz: sorszámmal jelzi a problémát, és az importot megszakítja, hogy ne készüljön hibás timing.
 
 A megosztási link a teljes timingot a `#timing=` URL-fragmentumban viszi át, így a statikus oldal címén túl nincs szükség szerverre. A link birtokosa hozzáfér a belefoglalt timinghoz; ne tegyél bele bizalmas jegyzetet.
 

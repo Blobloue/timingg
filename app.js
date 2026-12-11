@@ -725,91 +725,242 @@
     const blocks = [];
     let hasExplicitStart = false;
     let previousTimedBlock = null;
-    const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-    for (const line of lines) {
+    const lines = text.split(/\r?\n/);
+
+    function fail(lineNumber, message, line = '') {
+      const excerpt = line ? ` („${line.slice(0, 80)}${line.length > 80 ? '…' : ''}”)` : '';
+      throw new Error(`${lineNumber}. sor: ${message}${excerpt}`);
+    }
+
+    function readTime(value, lineNumber, label) {
+      const match = value.trim().match(/^(\d{1,2}):(\d{2})$/);
+      if (!match) return '';
+      const time = `${match[1].padStart(2, '0')}:${match[2]}`;
+      if (!isValidTime(time)) fail(lineNumber, `érvénytelen ${label}: ${value}.`);
+      return time;
+    }
+
+    function readDuration(value, lineNumber) {
+      const match = value.trim().match(/^(\d+(?:[.,]\d+)?)\s*(?:m|min(?:ute)?s?|perc(?:e|ben)?)?$/i);
+      if (!match) return null;
+      const minutes = Number(match[1].replace(',', '.'));
+      if (!validMinutes(minutes) || minutes <= 0) fail(lineNumber, 'az időtartamnak 0-nál nagyobbnak és legfeljebb 1440 percnek kell lennie.');
+      return minutes;
+    }
+
+    function readDurationSuffix(value, lineNumber) {
+      const match = value.match(/^(.*?)(?:\s*\((\d+(?:[.,]\d+)?)\s*(?:m|min|perc)\)|\s*[-–—−,]\s*(\d+(?:[.,]\d+)?)\s*(?:m|min|perc))$/i);
+      if (!match) return null;
+      return { name: match[1].trim(), duration: readDuration(match[2] || match[3], lineNumber) };
+    }
+
+    function extractTrailingNote(value, preserveDuration = false) {
+      let cleanText = value.trim();
+      const notes = [];
+      while (true) {
+        const match = cleanText.match(/(^|\s+)\(([^()]*)\)\s*$/);
+        if (!match || (preserveDuration && /^\d+(?:[.,]\d+)?\s*(?:m|min|perc)$/i.test(match[2].trim()))) break;
+        cleanText = cleanText.slice(0, match.index).trim();
+        if (match[2].trim()) notes.unshift(match[2].trim());
+      }
+      return { text: cleanText, note: notes.join('\n') };
+    }
+
+    function joinNotes(...values) {
+      return values.map((value) => value.trim()).filter(Boolean).join('\n').slice(0, 2000);
+    }
+
+    function appendBlock(block, lineNumber, sourceLine) {
+      if (!block.name.trim()) fail(lineNumber, 'hiányzik a blokk neve.', sourceLine);
+      if (blocks.length >= 80) fail(lineNumber, 'legfeljebb 80 blokk importálható.', sourceLine);
+      blocks.push({
+        ...block,
+        id: makeId(),
+        name: block.name.trim().slice(0, 100),
+        notes: block.notes.slice(0, 2000),
+        lineNumber,
+      });
+      return blocks.length - 1;
+    }
+
+    function setFirstStart(time) {
+      if (blocks.length === 1 && !hasExplicitStart) parsed.start = time;
+    }
+
+    function endPreviousAt(time, lineNumber, line) {
+      if (!previousTimedBlock) return;
+      const previous = blocks[previousTimedBlock.index];
+      if (previous.deadline || previous.durationSpecified) return;
+      if (previousTimedBlock.time === time) {
+        fail(lineNumber, 'az előző blokk kezdése és vége azonos; adj meg végidőt vagy időtartamot.', line);
+      }
+      previous.deadline = time;
+      previous.duration = minutesBetweenTimes(previousTimedBlock.time, time);
+      previous.durationSpecified = true;
+    }
+
+    for (const [index, rawLine] of lines.entries()) {
+      const lineNumber = index + 1;
+      const line = rawLine.trim();
+      if (!line) continue;
+
       const keyValue = line.match(/^(nap|esem[eé]ny|d[aá]tum|kezd[eé]s|start|id[oő]z[oő]na|timezone|piros jelz[eé]s|alert)\s*:\s*(.*)$/i);
       if (keyValue) {
         const key = keyValue[1].toLocaleLowerCase('hu-HU');
         const value = keyValue[2].trim();
-        if (key === 'nap' || key === 'esemény') parsed.name = value.slice(0, 80);
-        else if (key === 'dátum' && isValidDate(value)) parsed.date = value;
-        else if ((key === 'kezdés' || key === 'start') && isValidTime(value)) {
-          parsed.start = value;
+        if (key === 'nap' || key === 'esemény') {
+          if (!value) fail(lineNumber, 'hiányzik az esemény neve.', line);
+          parsed.name = value.slice(0, 80);
+        } else if (key === 'dátum') {
+          if (!isValidDate(value)) fail(lineNumber, `érvénytelen dátum: ${value}.`, line);
+          parsed.date = value;
+        } else if (key === 'kezdés' || key === 'start') {
+          parsed.start = readTime(value, lineNumber, 'kezdési idő');
+          if (!parsed.start) fail(lineNumber, 'a kezdési idő formátuma ÓÓ:PP legyen.', line);
           hasExplicitStart = true;
-        }
-        else if ((key === 'időzóna' || key === 'timezone') && isValidTimeZone(value)) parsed.timeZone = value;
-        else if (key === 'piros jelzés' || key === 'alert') {
-          const minutes = Number(value.match(/\d+/)?.[0]);
-          if (validMinutes(minutes)) parsed.alertMinutes = minutes;
+        } else if (key === 'időzóna' || key === 'timezone') {
+          if (!isValidTimeZone(value)) fail(lineNumber, `érvénytelen időzóna: ${value}.`, line);
+          parsed.timeZone = value;
+        } else if (key === 'piros jelzés' || key === 'alert') {
+          const alertValue = value.match(/^(\d+(?:[.,]\d+)?)\s*(?:perc(?:e|ben)?)?$/i);
+          const minutes = alertValue ? Number(alertValue[1].replace(',', '.')) : Number.NaN;
+          if (!validMinutes(minutes)) fail(lineNumber, 'a piros jelzéshez 0–1440 közötti percértéket adj meg.', line);
+          parsed.alertMinutes = minutes;
         }
         continue;
       }
-      if (/^(blokk(?:\s+n[eé]v(?:e)?)?|block(?:\s+name)?|n[eé]v(?:e)?|name)\s*[|;]/i.test(line) || /^[-–—_=]{3,}$/.test(line)) continue;
-      const timeRange = line.match(/\b([01]?\d|2[0-3]):([0-5]\d)\s*[-–—]\s*([01]?\d|2[0-3]):([0-5]\d)\s+(.+)$/);
+      if (/^(?:blokk(?:\s+(?:n[eé]v(?:e)?|name))?|block(?:\s+name)?|n[eé]v(?:e)?|name)\s*[|;]/i.test(line) || /^[-–—_=−\s]{3,}$/.test(line)) continue;
+
+      const timeRange = line.match(/^(\d{1,2}:\d{2})\s*[-–—−]\s*(\d{1,2}:\d{2})(?:\s*:\s*|\s+)(.*)$/);
       if (timeRange) {
-        const start = `${timeRange[1].padStart(2, '0')}:${timeRange[2]}`;
-        const end = `${timeRange[3].padStart(2, '0')}:${timeRange[4]}`;
+        const start = readTime(timeRange[1], lineNumber, 'kezdési idő');
+        const end = readTime(timeRange[2], lineNumber, 'végidő');
+        if (start === end) fail(lineNumber, 'a kezdés és a vég azonos; pontosítsd, hogy 0 vagy 24 órás a blokk.', line);
+        const { text: name, note } = extractTrailingNote(timeRange[3].replace(/^[-–—−:]\s*/, ''));
+        if (!name) fail(lineNumber, 'hiányzik az időintervallum utáni blokk neve.', line);
+        endPreviousAt(start, lineNumber, line);
         const duration = minutesBetweenTimes(start, end);
-        blocks.push({ id: makeId(), name: timeRange[5].trim().slice(0, 100), startTime: start, duration, deadline: end, notes: '' });
-        if (blocks.length === 1 && !hasExplicitStart) parsed.start = start;
+        const blockIndex = appendBlock({ name, startTime: start, duration, deadline: end, notes: note, durationSpecified: true }, lineNumber, line);
+        setFirstStart(start);
+        previousTimedBlock = { index: blockIndex, time: start };
         continue;
       }
-      let fields = line.split(/\s*[|;]\s*/);
-      if (fields.length < 2) {
-        const timeLine = line.match(/^(\d{1,2}:\d{2})\s*[-–—]\s*(.+)$/);
-        const scheduledStart = timeLine && isValidTime(timeLine[1].length === 4 ? `0${timeLine[1]}` : timeLine[1])
-          ? (timeLine[1].length === 4 ? `0${timeLine[1]}` : timeLine[1])
-          : '';
-        const content = timeLine ? timeLine[2] : line;
-        const durationTail = content.match(/^(.*?)(?:\s*\((\d+(?:[.,]\d+)?)\s*(?:m|min|perc)\)|\s*[-–—,]\s*(\d+(?:[.,]\d+)?)\s*(?:m|min|perc))$/i);
-        const name = (durationTail ? durationTail[1] : content).trim();
-        const durationText = durationTail?.[2] || durationTail?.[3];
-        if (!name || (!scheduledStart && !durationText)) continue;
-        const duration = durationText ? Number(durationText.replace(',', '.')) : 30;
-        if (scheduledStart) {
-          if (!hasExplicitStart && !previousTimedBlock && blocks.length === 0) parsed.start = scheduledStart;
-          if (previousTimedBlock) {
-            const previous = blocks[previousTimedBlock.index];
-            previous.deadline = scheduledStart;
-            previous.duration = minutesBetweenTimes(previousTimedBlock.time, scheduledStart);
-          }
+
+      if (/^\d{1,2}:\d{2}\s*[-–—−]\s*\d{1,2}:\d{2}\s*:?\s*$/.test(line)) {
+        fail(lineNumber, 'felismertem az időintervallumot, de hiányzik a blokk neve.', line);
+      }
+
+      const fields = line.split(/\s*[|;]\s*/);
+      if (fields.length > 1) {
+        const { text: name, note: nameNote } = extractTrailingNote(fields[0]);
+        if (!name) fail(lineNumber, 'hiányzik a blokk neve.', line);
+        const firstValue = fields[1]?.trim() || '';
+        const secondValue = fields[2]?.trim() || '';
+        const start = readTime(firstValue, lineNumber, 'kezdési idő');
+        const end = readTime(secondValue, lineNumber, 'végidő');
+        const { text: explicitNotes, note: noteTail } = extractTrailingNote(fields.slice(3).join(' | '));
+        const notes = joinNotes(nameNote, explicitNotes, noteTail);
+
+        if (start && end) {
+          if (start === end) fail(lineNumber, 'a kezdés és a vég azonos; pontosítsd, hogy 0 vagy 24 órás a blokk.', line);
+          endPreviousAt(start, lineNumber, line);
+          const blockIndex = appendBlock({
+            name, startTime: start, duration: minutesBetweenTimes(start, end), deadline: end, notes, durationSpecified: true,
+          }, lineNumber, line);
+          setFirstStart(start);
+          previousTimedBlock = { index: blockIndex, time: start };
+          continue;
         }
-        blocks.push({ id: makeId(), name, duration, startTime: scheduledStart, deadline: '', notes: '' });
-        if (scheduledStart) previousTimedBlock = { index: blocks.length - 1, time: scheduledStart };
-        continue;
-      }
-      const [name, durationText = '', deadlineText = '', ...noteParts] = fields;
-      if (!name || /^(név|name|produkció)$/i.test(name)) continue;
-      const rowStart = isValidTime(fields[1]) ? fields[1] : '';
-      const rowEnd = isValidTime(fields[2]) ? fields[2] : '';
-      if (rowStart && rowEnd) {
-        const duration = minutesBetweenTimes(rowStart, rowEnd);
-        blocks.push({
-          id: makeId(),
-          name: name.slice(0, 100),
+
+        if (start) {
+          let duration = 30;
+          let durationSpecified = false;
+          if (secondValue) {
+            duration = readDuration(secondValue, lineNumber);
+            if (duration === null) fail(lineNumber, 'a kezdés után adj meg végidőt vagy percben megadott időtartamot.', line);
+            durationSpecified = true;
+          }
+          endPreviousAt(start, lineNumber, line);
+          const blockIndex = appendBlock({
+            name, startTime: start, duration, deadline: '', notes, durationSpecified,
+          }, lineNumber, line);
+          setFirstStart(start);
+          previousTimedBlock = { index: blockIndex, time: start };
+          continue;
+        }
+
+        const duration = readDuration(firstValue, lineNumber);
+        if (duration === null) fail(lineNumber, 'a blokk mezői nem egyértelműek; adj meg kezdést és véget, vagy időtartamot.', line);
+        const startTime = end && Number.isInteger(duration) ? subtractMinutes(end, duration) : '';
+        if (end && !startTime) fail(lineNumber, 'a határidőből csak egész perces időtartammal számítható kezdés.', line);
+        const blockIndex = appendBlock({
+          name,
+          startTime,
           duration,
-          startTime: rowStart,
-          deadline: rowEnd,
-          notes: noteParts.join(' | ').slice(0, 2000),
-        });
-        if (blocks.length === 1 && !hasExplicitStart) parsed.start = rowStart;
+          deadline: end,
+          notes: joinNotes(notes, end ? '' : secondValue),
+          durationSpecified: true,
+        }, lineNumber, line);
+        if (startTime) setFirstStart(startTime);
+        previousTimedBlock = startTime ? { index: blockIndex, time: startTime } : null;
         continue;
       }
-      const durationMatch = durationText.match(/(\d+(?:[.,]\d+)?)/);
-      const duration = durationMatch ? Number(durationMatch[1].replace(',', '.')) : 30;
-      const deadlineMatch = deadlineText.match(/\b([01]?\d|2[0-3]):[0-5]\d\b/);
-      blocks.push({
-        id: makeId(),
-        name: name.slice(0, 100),
-        duration: validMinutes(duration) ? duration : 30,
-        startTime: isValidTime(fields[1]) ? fields[1] : '',
-        deadline: deadlineMatch ? `${deadlineMatch[1].padStart(2, '0')}:${deadlineMatch[0].slice(-2)}` : '',
-        notes: noteParts.join(' | ').slice(0, 2000),
-      });
+
+      const timeLine = line.match(/^(\d{1,2}:\d{2})(?:\s*[-–—−]\s*|\s*:\s*|\s+)(.+)$/);
+      if (timeLine) {
+        const start = readTime(timeLine[1], lineNumber, 'kezdési idő');
+        let body = timeLine[2].trim();
+        const extracted = extractTrailingNote(body, true);
+        let durationInfo = readDurationSuffix(body, lineNumber) || readDurationSuffix(extracted.text, lineNumber);
+        const cleanName = durationInfo ? extractTrailingNote(durationInfo.name).text : extracted.text;
+        const extraNameNote = durationInfo ? extractTrailingNote(durationInfo.name).note : '';
+        if (!cleanName) fail(lineNumber, 'hiányzik a blokk neve.', line);
+        endPreviousAt(start, lineNumber, line);
+        const durationSpecified = Boolean(durationInfo);
+        const blockIndex = appendBlock({
+          name: cleanName,
+          startTime: start,
+          duration: durationInfo ? durationInfo.duration : 30,
+          deadline: '',
+          notes: joinNotes(extracted.note, extraNameNote),
+          durationSpecified,
+        }, lineNumber, line);
+        setFirstStart(start);
+        previousTimedBlock = { index: blockIndex, time: start };
+        continue;
+      }
+
+      const durationInfo = readDurationSuffix(line, lineNumber);
+      if (durationInfo) {
+        const { text: name, note } = extractTrailingNote(durationInfo.name);
+        appendBlock({
+          name,
+          startTime: '',
+          duration: durationInfo.duration,
+          deadline: '',
+          notes: note,
+          durationSpecified: true,
+        }, lineNumber, line);
+        previousTimedBlock = null;
+        continue;
+      }
+
+      fail(lineNumber, 'nem tudtam biztonságosan értelmezni ezt a sort. Használd például a „14:00 – 15:00: Zenekar” formátumot.', line);
     }
-    if (!blocks.length) throw new Error('Nem találtam blokkokat. Használd a „Blokk neve | 30m | 19:00 | jegyzet” formátumot.');
-    parsed.blocks = blocks.slice(0, 80);
+
+    const incompleteBlock = blocks.find((block) => block.startTime && !block.deadline && !block.durationSpecified);
+    if (incompleteBlock) {
+      fail(incompleteBlock.lineNumber, 'ehhez a kezdéshez nincs megadva végidő vagy időtartam; a program nem talál ki helyette értéket.', lines[incompleteBlock.lineNumber - 1].trim());
+    }
+    if (!blocks.length) throw new Error('Nem találtam blokkokat. Adj meg legalább egy időintervallumot és blokknevet.');
+    parsed.blocks = blocks;
     return normalizeState(parsed);
+  }
+
+  function subtractMinutes(time, duration) {
+    const [hour, minute] = time.split(':').map(Number);
+    const total = (hour * 60 + minute - duration + 2880) % 1440;
+    return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
   }
 
   function minutesBetweenTimes(start, end) {
