@@ -49,19 +49,21 @@
     status: $('#save-status'),
   };
 
-  const now = new Date();
   const localDate = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   const localTime = (date) => `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-  const freshState = () => ({
-    name: '',
-    date: localDate(now),
-    start: localTime(now),
-    timeZone: browserTimeZone,
-    alertMinutes: DEFAULT_ALERT_MINUTES,
-    vibration: false,
-    keepAwake: true,
-    blocks: [],
-  });
+  const freshState = () => {
+    const now = new Date();
+    return {
+      name: '',
+      date: localDate(now),
+      start: localTime(now),
+      timeZone: browserTimeZone,
+      alertMinutes: DEFAULT_ALERT_MINUTES,
+      vibration: false,
+      keepAwake: true,
+      blocks: [],
+    };
+  };
 
   let state = loadState();
   let currentIndex = -1;
@@ -83,6 +85,51 @@
       console.error('A mentett timing betöltése nem sikerült.', error);
       return freshState();
     }
+
+  }
+
+  function replaceInputDigit(input, event, digit, separators = [], preventAtEnd = false) {
+    let position = input.selectionStart;
+    if (position !== input.selectionEnd) return;
+    if (separators.includes(position)) position++;
+    if (position >= input.value.length) {
+      if (preventAtEnd) event.preventDefault();
+      return;
+    }
+    event.preventDefault();
+    input.value = `${input.value.slice(0, position)}${digit}${input.value.slice(position + 1)}`;
+    input.setSelectionRange(position + 1, position + 1);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function commitInputOnBlur(input) {
+    input.dataset.committedValue = input.value;
+    input.addEventListener('blur', () => {
+      if (input.value !== input.dataset.committedValue) {
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+  }
+
+  function attachNumericInput(input) {
+    commitInputOnBlur(input);
+    input.addEventListener('click', () => {
+      if (input.value && input.selectionStart === input.value.length && input.selectionEnd === input.value.length) {
+        input.setSelectionRange(0, 0);
+      }
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || !/^\d$/.test(event.key) || !/^\d*$/.test(input.value)) return;
+      replaceInputDigit(input, event, event.key);
+    });
+    input.addEventListener('beforeinput', (event) => {
+      if (event.inputType !== 'insertText' || !/^\d$/.test(event.data || '') || !/^\d*$/.test(input.value)) return;
+      replaceInputDigit(input, event, event.data);
+    });
+    input.addEventListener('input', () => {
+      const digits = input.value.replace(/\D/g, '').slice(0, 4);
+      if (input.value !== digits) input.value = digits;
+    });
   }
 
   function normalizeState(value) {
@@ -120,8 +167,56 @@
     return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day;
   }
 
+  function attachDateInput(input) {
+    commitInputOnBlur(input);
+    input.addEventListener('click', () => {
+      if (input.selectionStart === input.value.length && input.selectionEnd === input.value.length) {
+        input.setSelectionRange(0, 0);
+      }
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || !/^\d$/.test(event.key) || !/^\d{4}-\d{2}-\d{2}$/.test(input.value)) return;
+      replaceInputDigit(input, event, event.key, [4, 7], true);
+    });
+    input.addEventListener('beforeinput', (event) => {
+      if (event.inputType !== 'insertText' || !/^\d$/.test(event.data || '') || !/^\d{4}-\d{2}-\d{2}$/.test(input.value)) return;
+      replaceInputDigit(input, event, event.data, [4, 7], true);
+    });
+    input.addEventListener('input', () => {
+      const digits = input.value.replace(/\D/g, '').slice(0, 8);
+      const formatted = digits.length > 6
+        ? `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6)}`
+        : digits.length > 4 ? `${digits.slice(0, 4)}-${digits.slice(4)}` : digits;
+      if (input.value !== formatted) input.value = formatted;
+    });
+  }
+
   function isValidTime(value) {
     return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+  }
+
+  function attachTimeInput(input) {
+    commitInputOnBlur(input);
+    input.addEventListener('click', () => {
+      if (input.selectionStart === input.value.length && input.selectionEnd === input.value.length) {
+        input.setSelectionRange(0, 0);
+      }
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || !/^\d$/.test(event.key) || !/^\d{2}:\d{2}$/.test(input.value)) return;
+      replaceInputDigit(input, event, event.key, [2], true);
+    });
+    input.addEventListener('beforeinput', (event) => {
+      if (event.inputType !== 'insertText' || !/^\d$/.test(event.data || '') || !/^\d{2}:\d{2}$/.test(input.value)) return;
+      replaceInputDigit(input, event, event.data, [2], true);
+    });
+    input.addEventListener('input', () => {
+      const digits = input.value.replace(/\D/g, '').slice(0, 4);
+      const formatted = digits.length > 2
+        ? `${digits.slice(0, 2)}:${digits.slice(2)}`
+        : digits.length === 2 ? `${digits}:` : digits;
+      if (input.value !== formatted) input.value = formatted;
+    });
   }
 
   function validMinutes(value) {
@@ -163,9 +258,12 @@
   function render() {
     els.name.value = state.name;
     els.date.value = state.date;
+    els.date.dataset.committedValue = state.date;
     els.start.value = state.start;
+    els.start.dataset.committedValue = state.start;
     els.timeZone.value = state.timeZone;
     els.alertMinutes.value = state.alertMinutes;
+    els.alertMinutes.dataset.committedValue = String(state.alertMinutes);
     els.keepAwake.checked = state.keepAwake;
     els.vibration.checked = state.vibration;
     renderBlocks();
@@ -194,14 +292,22 @@
           <button class="delete-button" type="button" aria-label="Blokk törlése" title="Blokk törlése">×</button>
         </div>
         <div class="block-fields">
-          <label class="block-field"><span>Kezdés</span><input class="text-input block-start" type="time" value="${schedule[index] ? formatTime(schedule[index].start) : escapeHtml(block.startTime)}" aria-label="Blokk kezdési ideje"></label>
-          <label class="block-field"><span>Vége</span><input class="text-input block-deadline" type="time" value="${schedule[index] ? formatTime(schedule[index].end) : escapeHtml(block.deadline)}" aria-label="Blokk végének időpontja"></label>
-          <label class="block-field"><span>Időtartam (perc)</span><input class="text-input block-duration" type="number" min="0" max="1440" step="1" value="${schedule[index] ? Math.round((schedule[index].end - schedule[index].start) / 60_000) : block.duration}" aria-label="Időtartam percben"></label>
+          <label class="block-field"><span>Kezdés</span>
+            <input class="text-input time-input block-start" type="text" inputmode="numeric" maxlength="5" pattern="(?:[01]\d|2[0-3]):[0-5]\d" placeholder="ÓÓ:PP" autocomplete="off" value="${schedule[index] ? formatTime(schedule[index].start) : escapeHtml(block.startTime)}" aria-label="Blokk kezdési ideje">
+          </label>
+          <label class="block-field"><span>Vége</span>
+            <input class="text-input time-input block-deadline" type="text" inputmode="numeric" maxlength="5" pattern="(?:[01]\d|2[0-3]):[0-5]\d" placeholder="ÓÓ:PP" autocomplete="off" value="${schedule[index] ? formatTime(schedule[index].end) : escapeHtml(block.deadline)}" aria-label="Blokk végének időpontja">
+          </label>
+          <label class="block-field"><span>Időtartam (perc)</span><input class="text-input numeric-input block-duration" type="text" inputmode="numeric" maxlength="4" pattern="\d{1,4}" value="${schedule[index] ? Math.round((schedule[index].end - schedule[index].start) / 60_000) : block.duration}" aria-label="Időtartam percben"></label>
         </div>
         <textarea class="block-note-input" maxlength="2000" rows="2" aria-label="Blokk jegyzete" placeholder="Jegyzet, színpadi instrukció...">${escapeHtml(block.notes)}</textarea>
         <div class="block-schedule">${schedule[index] ? `${formatTime(schedule[index].start)} → ${formatTime(schedule[index].end)}` : 'Tervezett idő · —'}</div>`;
       item.classList.toggle('is-current', index === currentIndex);
       item.classList.toggle('is-next', index === currentIndex + 1);
+      item.querySelectorAll('.time-input').forEach((input) => {
+        attachTimeInput(input);
+      });
+      item.querySelectorAll('.numeric-input').forEach(attachNumericInput);
       item.addEventListener('input', onBlockInput);
       item.addEventListener('change', onBlockInput);
       item.querySelector('.delete-button').addEventListener('click', () => {
@@ -254,13 +360,29 @@
     if (event.target.matches('.block-name-input')) block.name = event.target.value.slice(0, 100);
     if (event.target.matches('.block-duration')) {
       const value = Number(event.target.value);
-      if (!Number.isFinite(value) || value < 0 || value > 1440) return;
+      if (!/^\d{1,4}$/.test(event.target.value) || !validMinutes(value)) {
+        const index = state.blocks.indexOf(block);
+        const current = getSchedule()[index];
+        event.target.value = current ? Math.round((current.end - current.start) / 60_000) : block.duration;
+        event.target.dataset.committedValue = event.target.value;
+        showToast('Az időtartam 0 és 1440 perc közötti egész szám lehet.');
+        return;
+      }
       block.duration = value;
       block.deadline = '';
+      event.target.dataset.committedValue = event.target.value;
     }
     if (event.target.matches('.block-start')) {
-      if (!isValidTime(event.target.value)) return;
+      if (!isValidTime(event.target.value)) {
+        const index = state.blocks.indexOf(block);
+        const current = getSchedule()[index];
+        event.target.value = current ? formatTime(current.start) : block.startTime;
+        event.target.dataset.committedValue = event.target.value;
+        showToast('Adj meg érvényes időpontot ÓÓ:PP formátumban, például 14:30.');
+        return;
+      }
       block.startTime = event.target.value;
+      event.target.dataset.committedValue = event.target.value;
       block.deadline = '';
       const index = state.blocks.indexOf(block);
       const current = getSchedule()[index];
@@ -269,7 +391,14 @@
     if (event.target.matches('.block-deadline')) {
       const index = state.blocks.indexOf(block);
       const current = getSchedule()[index];
+      if (event.target.value && !isValidTime(event.target.value)) {
+        event.target.value = current ? formatTime(current.end) : block.deadline;
+        event.target.dataset.committedValue = event.target.value;
+        showToast('Adj meg érvényes időpontot ÓÓ:PP formátumban, például 15:30.');
+        return;
+      }
       block.deadline = event.target.value;
+      event.target.dataset.committedValue = event.target.value;
       if (current && isValidTime(block.deadline)) block.duration = minutesBetweenTimes(formatTime(current.start), block.deadline);
     }
     if (event.target.matches('.block-note-input')) block.notes = event.target.value.slice(0, 2000);
@@ -497,13 +626,26 @@
       card.dataset.id = block.id;
       card.style.top = `${Math.max(0, top)}px`;
       card.style.height = `${Math.max(25, Math.min(height, hours * 52 - top))}px`;
-      card.title = `${formatTime(item.start)}–${formatTime(item.end)} · Húzd a blokkot az áthelyezéshez, a széleit az időtartamhoz.`;
-      card.setAttribute('aria-label', `${block.name}, ${formatTime(item.start)}–${formatTime(item.end)}. Húzd a blokkot áthelyezéshez, a felső vagy alsó szélét az időtartamhoz.`);
+      card.title = `${formatTime(item.start)}–${formatTime(item.end)} · Dupla kattintásra szerkesztés; húzd az áthelyezéshez, a széleit az időtartamhoz.`;
+      card.setAttribute('aria-label', `${block.name}, ${formatTime(item.start)}–${formatTime(item.end)}. Húzd a blokkot áthelyezéshez, a felső vagy alsó szélét az időtartamhoz; dupla kattintással szerkesztheted az időpontokat.`);
       card.innerHTML = `
         <span class="calendar-resize-handle resize-start" data-edge="start" aria-hidden="true"></span>
         <strong>${escapeHtml(block.name || 'Névtelen blokk')}</strong>
         <span class="calendar-block-time">${formatTime(item.start)}–${formatTime(item.end)}</span>
         <span class="calendar-resize-handle resize-end" data-edge="end" aria-hidden="true"></span>`;
+      card.addEventListener('dblclick', (event) => {
+        event.preventDefault();
+        calendarView = 'blocks';
+        updateCalendarVisibility();
+        requestAnimationFrame(() => {
+          const editor = [...els.list.children].find((entry) => entry.dataset.id === block.id);
+          const startInput = editor?.querySelector('.block-start');
+          editor?.scrollIntoView({ block: 'nearest' });
+          if (!startInput) return;
+          startInput.focus();
+          startInput.setSelectionRange(0, 0);
+        });
+      });
       card.addEventListener('pointerdown', (event) => {
         if (event.button !== 0) return;
         const edge = event.target.closest('.calendar-resize-handle')?.dataset.edge || 'move';
@@ -725,6 +867,7 @@
     const blocks = [];
     let hasExplicitStart = false;
     let previousTimedBlock = null;
+    const metadataKeys = new Set(['nap', 'esemeny', 'datum', 'kezdes', 'start', 'idozona', 'timezone', 'piros jelzes', 'alert']);
     const lines = text.split(/\r?\n/);
 
     function fail(lineNumber, message, line = '') {
@@ -758,7 +901,7 @@
       let cleanText = value.trim();
       const notes = [];
       while (true) {
-        const match = cleanText.match(/(^|\s+)\(([^()]*)\)\s*$/);
+        const match = cleanText.match(/(\s*)\(([^()]*)\)\s*$/);
         if (!match || (preserveDuration && /^\d+(?:[.,]\d+)?\s*(?:m|min|perc)$/i.test(match[2].trim()))) break;
         cleanText = cleanText.slice(0, match.index).trim();
         if (match[2].trim()) notes.unshift(match[2].trim());
@@ -804,24 +947,24 @@
       const line = rawLine.trim();
       if (!line) continue;
 
-      const keyValue = line.match(/^(nap|esem[eé]ny|d[aá]tum|kezd[eé]s|start|id[oő]z[oő]na|timezone|piros jelz[eé]s|alert)\s*:\s*(.*)$/i);
-      if (keyValue) {
-        const key = keyValue[1].toLocaleLowerCase('hu-HU');
+      const keyValue = line.match(/^([^:]+)\s*:\s*(.*)$/);
+      const key = keyValue?.[1].trim().toLocaleLowerCase('hu-HU').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      if (keyValue && metadataKeys.has(key)) {
         const value = keyValue[2].trim();
-        if (key === 'nap' || key === 'esemény') {
+        if (key === 'nap' || key === 'esemeny') {
           if (!value) fail(lineNumber, 'hiányzik az esemény neve.', line);
           parsed.name = value.slice(0, 80);
-        } else if (key === 'dátum') {
+        } else if (key === 'datum') {
           if (!isValidDate(value)) fail(lineNumber, `érvénytelen dátum: ${value}.`, line);
           parsed.date = value;
-        } else if (key === 'kezdés' || key === 'start') {
+        } else if (key === 'kezdes' || key === 'start') {
           parsed.start = readTime(value, lineNumber, 'kezdési idő');
           if (!parsed.start) fail(lineNumber, 'a kezdési idő formátuma ÓÓ:PP legyen.', line);
           hasExplicitStart = true;
-        } else if (key === 'időzóna' || key === 'timezone') {
+        } else if (key === 'idozona' || key === 'timezone') {
           if (!isValidTimeZone(value)) fail(lineNumber, `érvénytelen időzóna: ${value}.`, line);
           parsed.timeZone = value;
-        } else if (key === 'piros jelzés' || key === 'alert') {
+        } else if (key === 'piros jelzes' || key === 'alert') {
           const alertValue = value.match(/^(\d+(?:[.,]\d+)?)\s*(?:perc(?:e|ben)?)?$/i);
           const minutes = alertValue ? Number(alertValue[1].replace(',', '.')) : Number.NaN;
           if (!validMinutes(minutes)) fail(lineNumber, 'a piros jelzéshez 0–1440 közötti percértéket adj meg.', line);
@@ -1045,6 +1188,14 @@
   $('#add-block').addEventListener('click', addBlock);
   $('#add-block-wide').addEventListener('click', addBlock);
   $('#empty-add').addEventListener('click', addBlock);
+  $('#new-timing-button').addEventListener('click', () => {
+    const confirmed = window.confirm('Biztosan új, üres timingot szeretnél kezdeni? A jelenlegi timing automatikusan mentve van ebben a böngészőben, de az üres timing lecseréli. Ha később is szükséged lehet rá, előbb másold ki szövegként vagy készíts róla megosztási linket. Folytatod?');
+    if (!confirmed) return;
+    state = freshState();
+    persist();
+    render();
+    showToast('Új, üres timing létrehozva.');
+  });
   function addBlock() {
     state.blocks.push({ id: makeId(), name: 'Új blokk', duration: 30, deadline: '', notes: '' });
     persist();
@@ -1053,8 +1204,33 @@
   }
 
   els.name.addEventListener('input', () => { state.name = els.name.value.slice(0, 80); persist(); });
-  els.date.addEventListener('change', () => { if (isValidDate(els.date.value)) state.date = els.date.value; persist(); render(); });
-  els.start.addEventListener('change', () => { if (isValidTime(els.start.value)) state.start = els.start.value; persist(); render(); });
+  attachDateInput(els.date);
+  els.date.addEventListener('change', () => {
+    if (!isValidDate(els.date.value)) {
+      els.date.value = state.date;
+      els.date.dataset.committedValue = state.date;
+      showToast('Adj meg érvényes dátumot ÉÉÉÉ-HH-NN formátumban, például 2026-12-11.');
+      return;
+    }
+    state.date = els.date.value;
+    els.date.dataset.committedValue = state.date;
+    persist();
+    render();
+  });
+  attachTimeInput(els.start);
+  attachNumericInput(els.alertMinutes);
+  els.start.addEventListener('change', () => {
+    if (!isValidTime(els.start.value)) {
+      els.start.value = state.start;
+      els.start.dataset.committedValue = state.start;
+      showToast('Adj meg érvényes kezdési időt ÓÓ:PP formátumban, például 14:30.');
+      return;
+    }
+    state.start = els.start.value;
+    els.start.dataset.committedValue = state.start;
+    persist();
+    render();
+  });
   els.timeZone.addEventListener('change', () => {
     if (!isValidTimeZone(els.timeZone.value.trim())) {
       els.timeZone.value = state.timeZone;
@@ -1067,12 +1243,14 @@
   });
   els.alertMinutes.addEventListener('change', () => {
     const minutes = Number(els.alertMinutes.value);
-    if (!validMinutes(minutes)) {
+    if (!/^\d{1,4}$/.test(els.alertMinutes.value) || !validMinutes(minutes)) {
       els.alertMinutes.value = state.alertMinutes;
+      els.alertMinutes.dataset.committedValue = String(state.alertMinutes);
       showToast('A piros jelzés 0 és 1440 perc közötti érték lehet.');
       return;
     }
     state.alertMinutes = minutes;
+    els.alertMinutes.dataset.committedValue = String(minutes);
     persist();
     tick();
   });

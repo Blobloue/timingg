@@ -128,7 +128,8 @@ h1, h2, p { overflow-wrap: anywhere; }
   cursor: pointer;
 }
 .icon-button:hover { border-color: #546057; background: #272d29; }
-.add-button { color: var(--green); font-size: 24px; font-weight: 300; }
+.add-button { color: var(--green); }
+.add-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 
 .event-fields { margin-top: 14px; }
 .field-label, .field > span { display: block; margin-bottom: 7px; color: var(--muted-bright); font-size: 10px; font-weight: 500; }
@@ -177,7 +178,6 @@ h1, h2, p { overflow-wrap: anywhere; }
 .block-field { min-width: 0; }
 .block-field > span { display: block; margin-bottom: 4px; color: #7f8981; font-size: 9px; }
 .block-field .text-input { width: 100%; min-width: 0; height: 27px; padding: 0 5px; font-size: 10px; }
-.block-field input[type="time"] { color-scheme: dark; }
 .block-note-input { display: block; width: calc(100% - 19px); min-height: 31px; max-height: 62px; resize: vertical; margin: 6px 0 0 19px; border: 1px solid #303633; border-radius: 6px; padding: 6px; background: #151917; color: #d5dad4; font-size: 10px; line-height: 1.4; }
 .block-note-input::placeholder { color: #727a74; }
 .block-schedule { margin: 5px 0 0 19px; color: #9eaaa0; font: 9px var(--mono); }

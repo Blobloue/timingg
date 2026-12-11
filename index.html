@@ -19,6 +19,7 @@
         </a>
         <div class="topbar-actions">
           <span class="save-status" id="save-status"><span class="status-dot"></span> Mentve ezen az eszközön</span>
+          <button class="button button-quiet" id="new-timing-button" type="button" title="Új, üres timing indítása">Új timing</button>
           <button class="button button-quiet" id="import-export-button" type="button" aria-expanded="false" aria-controls="text-panel">Szöveges timing</button>
           <button class="button button-share" id="share-button" type="button">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 10.8 12.6 8m-5.1 3.2 5.1 2.8M7 12.5a2 2 0 1 1-2-2 2 2 0 0 1 2 2ZM14.8 6.5a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm0 8.9a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z"/></svg>
@@ -34,7 +35,7 @@
               <p class="eyebrow">MAI MENETREND</p>
               <h1 id="timing-heading">Timing</h1>
             </div>
-            <button class="icon-button add-button" id="add-block" type="button" aria-label="Új blokk hozzáadása" title="Új blokk hozzáadása">+</button>
+            <button class="icon-button add-button" id="add-block" type="button" aria-label="Új blokk hozzáadása" title="Új blokk hozzáadása"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg></button>
           </div>
 
           <div class="event-fields">
@@ -43,19 +44,19 @@
             <div class="date-time-fields">
               <label class="field">
                 <span>Dátum</span>
-                <input id="event-date" class="text-input" type="date">
+                <input id="event-date" class="text-input" type="text" inputmode="numeric" maxlength="10" pattern="\d{4}-\d{2}-\d{2}" placeholder="ÉÉÉÉ-HH-NN" autocomplete="off" aria-label="Dátum, év-hónap-nap">
               </label>
-              <label class="field">
-                <span>Kezdés</span>
-                <input id="event-start" class="text-input" type="time">
-              </label>
+              <div class="field">
+                <label class="field-label" for="event-start">Kezdés</label>
+                <input id="event-start" class="text-input time-input" type="text" inputmode="numeric" maxlength="5" pattern="(?:[01]\d|2[0-3]):[0-5]\d" placeholder="ÓÓ:PP" autocomplete="off">
+              </div>
               <label class="field">
                 <span>Időzóna (IANA)</span>
                 <input id="event-timezone" class="text-input" type="text" maxlength="64" placeholder="Europe/Budapest" spellcheck="false">
               </label>
               <label class="field">
                 <span>Piros jelzés (perc)</span>
-                <input id="alert-minutes" class="text-input" type="number" min="0" max="1440" step="1" inputmode="numeric">
+                <input id="alert-minutes" class="text-input numeric-input" type="text" inputmode="numeric" maxlength="4" pattern="\d{1,4}">
               </label>
             </div>
           </div>
@@ -84,7 +85,7 @@
             <div class="calendar-scroll" id="calendar-scroll" aria-label="Napi időbeosztás">
               <div class="calendar-content" id="calendar-content"></div>
             </div>
-            <p class="calendar-hint">Húzd a blokkot az áthelyezéshez, a felső vagy alsó szélét az időtartamhoz.</p>
+            <p class="calendar-hint">Húzd a blokkot az áthelyezéshez, a felső vagy alsó szélét az időtartamhoz. Dupla kattintással nyisd meg az időpontok szerkesztését.</p>
           </section>
         </section>
 
@@ -168,7 +169,7 @@
           </div>
           <button class="icon-button close-text-panel" id="close-text-panel" type="button" aria-label="Bezárás">×</button>
         </div>
-        <p class="text-panel-description">Időponttartományos sort is beilleszthetsz (például <code>14:00 – 15:00: Zenekar (backline)</code> vagy <code>10:10-12:05 Zenekar beállás</code>); a sor végi zárójeles szöveg jegyzet lesz. Részletes formátum: <code>Blokk neve | kezdés | vége | jegyzet</code>. A fel nem ismert sor hibát jelez, és nem importál részlegesen.</p>
+        <p class="text-panel-description">Időponttartományos sort is beilleszthetsz (például <code>14:00 – 15:00: Zenekar (backline)</code> vagy <code>10:10-12:05 Zenekar beállás</code>); a sor végi zárójeles szöveg szóközzel vagy anélkül is jegyzet lesz. Részletes formátum: <code>Blokk neve | kezdés | vége | jegyzet</code>. A fel nem ismert sor hibát jelez, és nem importál részlegesen.</p>
         <textarea id="timing-text" spellcheck="false" aria-label="Timing szöveges formátumban" placeholder="Nap: Nyári fesztivál&#10;Dátum: 2026-06-20&#10;Kezdés: 18:00&#10;&#10;Kapunyitás | 17:30 | 18:00 | Kapunyitás előkészítése&#10;Első zenekar | 18:00 | 18:45 | Gitár a bal oldalon"></textarea>
         <div class="text-panel-actions">
           <button class="button button-quiet" id="copy-text-button" type="button">Szöveg másolása</button>

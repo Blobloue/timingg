@@ -1,4 +1,4 @@
-const CACHE_NAME = 'timingg-v9';
+const CACHE_NAME = 'timingg-v24';
 const APP_FILES = ['./', './index.html', './styles.css', './app.js', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (event) => {
