@@ -6,6 +6,9 @@
   const $ = (selector) => document.querySelector(selector);
   const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const els = {
+    settingsToggle: $('#settings-toggle'),
+    settingsFields: $('#event-fields'),
+    editLock: $('#edit-lock-button'),
     name: $('#event-name'),
     date: $('#event-date'),
     start: $('#event-start'),
@@ -15,6 +18,8 @@
     empty: $('#empty-state'),
     total: $('#total-duration'),
     currentTime: $('#current-time'),
+    clockPanel: $('.clock-panel'),
+    clockEventName: $('#clock-event-name'),
     clockDate: $('#clock-date'),
     phase: $('#phase-label'),
     livePill: $('.live-pill'),
@@ -27,6 +32,7 @@
     progress: $('#block-progress'),
     progressFill: $('#progress-fill'),
     progressPercent: $('#progress-percent'),
+    progressTitle: $('#progress-title'),
     elapsed: $('#elapsed-time'),
     totalClock: $('#total-time-clock'),
     endTime: $('#end-time'),
@@ -43,11 +49,25 @@
     notesView: $('#notes-view'),
     keepAwake: $('#keep-awake'),
     vibration: $('#vibration'),
+    fullscreenButton: $('#fullscreen-button'),
     textPanel: $('#text-panel'),
     text: $('#timing-text'),
     toast: $('#toast'),
     status: $('#save-status'),
   };
+  const supportsWakeLock = window.isSecureContext && typeof navigator.wakeLock?.request === 'function';
+  const supportsVibration = typeof navigator.vibrate === 'function';
+  const supportsFullscreen = (document.fullscreenEnabled !== false && typeof els.clockPanel.requestFullscreen === 'function')
+    || typeof els.clockPanel.webkitRequestFullscreen === 'function';
+
+  els.keepAwake.disabled = !supportsWakeLock;
+  els.keepAwake.closest('.toggle-control').classList.toggle('is-disabled', !supportsWakeLock);
+  if (!supportsWakeLock) els.keepAwake.closest('.toggle-control').title = 'A képernyő ébren tartását ez a böngésző nem támogatja.';
+  els.vibration.disabled = !supportsVibration;
+  els.vibration.closest('.toggle-control').classList.toggle('is-disabled', !supportsVibration);
+  if (!supportsVibration) els.vibration.closest('.toggle-control').title = 'A rezgést ez a böngésző nem támogatja.';
+  els.fullscreenButton.setAttribute('aria-disabled', String(!supportsFullscreen));
+  els.fullscreenButton.classList.toggle('is-disabled', !supportsFullscreen);
 
   const localDate = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   const localTime = (date) => `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
@@ -67,12 +87,18 @@
 
   let state = loadState();
   let currentIndex = -1;
+  let editingUnlocked = false;
+  let editingNoteId = null;
+  let rightNoteEditor = null;
   let previousActive = null;
   let previousAlert = null;
   let wakeLock = null;
   let wakeLockErrorShown = false;
+  let vibrationErrorShown = false;
   let calendarView = 'calendar';
   let calendarDrag = null;
+  let calendarSelection = null;
+  let selectedCalendarBlocks = new Set();
   let toastTimer;
   let draggedId = null;
 
@@ -155,6 +181,7 @@
       name: typeof value.name === 'string' ? value.name.slice(0, 100) : 'Új blokk',
       duration: validMinutes(value.duration) ? Number(value.duration) : 30,
       startTime: isValidTime(value.startTime) ? value.startTime : '',
+      startDayOffset: Number.isInteger(value.startDayOffset) && Math.abs(value.startDayOffset) <= 1000 ? value.startDayOffset : null,
       deadline: isValidTime(value.deadline) ? value.deadline : '',
       notes: typeof value.notes === 'string' ? value.notes.slice(0, 2000) : '',
     };
@@ -255,6 +282,24 @@
     toastTimer = setTimeout(() => els.toast.classList.remove('is-visible'), 2800);
   }
 
+  function resizeNoteTextarea(textarea) {
+    if (!textarea) return;
+    textarea.style.height = 'auto';
+    const maxHeight = Number.parseFloat(getComputedStyle(textarea).maxHeight);
+    textarea.style.height = `${Math.min(textarea.scrollHeight, Number.isFinite(maxHeight) ? maxHeight : textarea.scrollHeight)}px`;
+  }
+
+  els.keepAwake.closest('.toggle-control').addEventListener('click', (event) => {
+    if (supportsWakeLock) return;
+    event.preventDefault();
+    showToast('A képernyő ébren tartását ez a böngésző nem támogatja.');
+  });
+  els.vibration.closest('.toggle-control').addEventListener('click', (event) => {
+    if (supportsVibration) return;
+    event.preventDefault();
+    showToast('A rezgést ez a böngésző nem támogatja.');
+  });
+
   function render() {
     els.name.value = state.name;
     els.date.value = state.date;
@@ -264,8 +309,9 @@
     els.timeZone.value = state.timeZone;
     els.alertMinutes.value = state.alertMinutes;
     els.alertMinutes.dataset.committedValue = String(state.alertMinutes);
-    els.keepAwake.checked = state.keepAwake;
-    els.vibration.checked = state.vibration;
+    els.keepAwake.checked = supportsWakeLock && state.keepAwake;
+    els.vibration.checked = supportsVibration && state.vibration;
+    updateEditLockButton();
     renderBlocks();
     renderCalendar();
     tick();
@@ -273,50 +319,116 @@
     updateWakeLock();
   }
 
+  function updateEditLockButton() {
+    const locked = !editingUnlocked;
+    els.editLock.setAttribute('aria-label', locked ? 'Szerkesztés zárolva' : 'Szerkesztés engedélyezve');
+    els.editLock.title = locked ? 'Szerkesztés feloldása' : 'Szerkesztés zárolása';
+    els.editLock.setAttribute('aria-pressed', String(locked));
+    els.editLock.classList.toggle('is-unlocked', editingUnlocked);
+    els.editLock.innerHTML = locked
+      ? '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="9" width="12" height="9" rx="2"/><path d="M6.5 9V6a3.5 3.5 0 0 1 7 0v3"/></svg>'
+      : '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="9" width="12" height="9" rx="2"/><path d="M6.5 9V6a3.5 3.5 0 0 1 6-2.5M13 3.5v4"/></svg>';
+    $('#add-block').disabled = !editingUnlocked;
+    $('#add-block-wide').disabled = !editingUnlocked;
+    $('#empty-add').disabled = !editingUnlocked;
+  }
+
   function renderBlocks() {
     const schedule = getSchedule();
     els.list.replaceChildren();
     state.blocks.forEach((block, index) => {
+      if (index > 0 && schedule[index].start > schedule[index - 1].end) {
+        const gap = document.createElement('li');
+        gap.className = 'block-gap';
+        gap.setAttribute('aria-hidden', 'true');
+        els.list.append(gap);
+      }
       const item = document.createElement('li');
       item.className = 'block-card';
       item.dataset.id = block.id;
-      item.draggable = true;
-      item.innerHTML = `
+      item.dataset.index = String(index);
+      item.draggable = editingUnlocked;
+      item.classList.toggle('is-editable', editingUnlocked);
+      const startTime = schedule[index] ? formatTime(schedule[index].start) : block.startTime;
+      const endTime = schedule[index] ? formatTime(schedule[index].end) : block.deadline;
+      const duration = schedule[index]
+        ? formatBlockDuration((schedule[index].end - schedule[index].start) / 1000)
+        : formatBlockDuration(block.duration * 60);
+      const durationMinutes = schedule[index]
+        ? Math.round((schedule[index].end - schedule[index].start) / 60_000)
+        : block.duration;
+      const name = editingUnlocked
+        ? `<input class="block-name-input" type="text" maxlength="100" aria-label="Blokk neve" value="${escapeHtml(block.name)}" placeholder="Blokk neve">`
+        : `<span class="block-name">${escapeHtml(block.name || 'Névtelen blokk')}</span>`;
+      const noteButton = `<button class="note-edit-button${block.notes.trim() ? ' has-note' : ''}" type="button" aria-label="Jegyzet szerkesztése" title="Jegyzet szerkesztése">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4.5h12a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H9l-4.5 3v-3.1A1.5 1.5 0 0 1 3 13V6a1.5 1.5 0 0 1 1-1.5Z"/></svg>
+      </button>`;
+      const setlistMarkup = `
+        <div class="block-time-column">
+          <input class="text-input time-input block-start" type="text" inputmode="numeric" maxlength="5" pattern="(?:[01]\\d|2[0-3]):[0-5]\\d" placeholder="ÓÓ:PP" autocomplete="off" value="${escapeHtml(startTime || '')}" aria-label="Blokk kezdési ideje" ${editingUnlocked ? '' : 'readonly'}>
+          <input class="text-input time-input block-deadline" type="text" inputmode="numeric" maxlength="5" pattern="(?:[01]\\d|2[0-3]):[0-5]\\d" placeholder="ÓÓ:PP" autocomplete="off" value="${escapeHtml(endTime || '')}" aria-label="Blokk végének időpontja" ${editingUnlocked ? '' : 'readonly'}>
+        </div>
+        <span class="block-accent" aria-hidden="true"></span>
+        <div class="block-main">
+          <div class="block-title-row">
+            ${name}
+            ${noteButton}
+          </div>
+          <div class="block-meta">
+            <span class="block-duration">${duration}</span>
+          </div>
+          ${editingNoteId === block.id ? `<textarea class="block-note-input" maxlength="2000" rows="2" aria-label="Blokk jegyzete" placeholder="Jegyzet, színpadi instrukció...">${escapeHtml(block.notes)}</textarea>` : ''}
+        </div>`;
+      const editorMarkup = `
         <div class="block-card-top">
           <span class="drag-handle" aria-label="Húzd a blokk átrendezéséhez" title="Húzd az átrendezéshez">⠿</span>
           <input class="block-name-input" type="text" maxlength="100" aria-label="Blokk neve" value="${escapeHtml(block.name)}" placeholder="Blokk neve">
+          ${noteButton}
           <div class="block-order">
             <button class="order-button move-up" type="button" aria-label="Mozgatás felfelé" title="Mozgatás felfelé" ${index === 0 ? 'disabled' : ''}>↑</button>
             <button class="order-button move-down" type="button" aria-label="Mozgatás lefelé" title="Mozgatás lefelé" ${index === state.blocks.length - 1 ? 'disabled' : ''}>↓</button>
+            <button class="delete-button" type="button" aria-label="Blokk törlése" title="Blokk törlése">×</button>
           </div>
-          <button class="delete-button" type="button" aria-label="Blokk törlése" title="Blokk törlése">×</button>
         </div>
         <div class="block-fields">
           <label class="block-field"><span>Kezdés</span>
-            <input class="text-input time-input block-start" type="text" inputmode="numeric" maxlength="5" pattern="(?:[01]\d|2[0-3]):[0-5]\d" placeholder="ÓÓ:PP" autocomplete="off" value="${schedule[index] ? formatTime(schedule[index].start) : escapeHtml(block.startTime)}" aria-label="Blokk kezdési ideje">
+            <input class="text-input time-input block-start" type="text" inputmode="numeric" maxlength="5" pattern="(?:[01]\\d|2[0-3]):[0-5]\\d" placeholder="ÓÓ:PP" autocomplete="off" value="${escapeHtml(startTime || '')}" aria-label="Blokk kezdési ideje">
           </label>
           <label class="block-field"><span>Vége</span>
-            <input class="text-input time-input block-deadline" type="text" inputmode="numeric" maxlength="5" pattern="(?:[01]\d|2[0-3]):[0-5]\d" placeholder="ÓÓ:PP" autocomplete="off" value="${schedule[index] ? formatTime(schedule[index].end) : escapeHtml(block.deadline)}" aria-label="Blokk végének időpontja">
+            <input class="text-input time-input block-deadline" type="text" inputmode="numeric" maxlength="5" pattern="(?:[01]\\d|2[0-3]):[0-5]\\d" placeholder="ÓÓ:PP" autocomplete="off" value="${escapeHtml(endTime || '')}" aria-label="Blokk végének időpontja">
           </label>
-          <label class="block-field"><span>Időtartam (perc)</span><input class="text-input numeric-input block-duration" type="text" inputmode="numeric" maxlength="4" pattern="\d{1,4}" value="${schedule[index] ? Math.round((schedule[index].end - schedule[index].start) / 60_000) : block.duration}" aria-label="Időtartam percben"></label>
+          <label class="block-field"><span>Időtartam (perc)</span><input class="text-input block-duration-input" type="text" value="${durationMinutes}" aria-label="Számolt időtartam percben" readonly></label>
         </div>
-        <textarea class="block-note-input" maxlength="2000" rows="2" aria-label="Blokk jegyzete" placeholder="Jegyzet, színpadi instrukció...">${escapeHtml(block.notes)}</textarea>
+        <textarea class="block-note-input" maxlength="2000" rows="3" aria-label="Blokk jegyzete" placeholder="Jegyzet, színpadi instrukció...">${escapeHtml(block.notes)}</textarea>
         <div class="block-schedule">${schedule[index] ? `${formatTime(schedule[index].start)} → ${formatTime(schedule[index].end)}` : 'Tervezett idő · —'}</div>`;
-      item.classList.toggle('is-current', index === currentIndex);
-      item.classList.toggle('is-next', index === currentIndex + 1);
-      item.querySelectorAll('.time-input').forEach((input) => {
-        attachTimeInput(input);
-      });
-      item.querySelectorAll('.numeric-input').forEach(attachNumericInput);
+      item.classList.toggle('is-editor-card', editingUnlocked);
+      item.innerHTML = editingUnlocked ? editorMarkup : setlistMarkup;
+      item.querySelectorAll('.time-input').forEach(attachTimeInput);
       item.addEventListener('input', onBlockInput);
       item.addEventListener('change', onBlockInput);
-      item.querySelector('.delete-button').addEventListener('click', () => {
-        state.blocks.splice(index, 1);
-        persist();
-        render();
+      item.querySelector('.note-edit-button').addEventListener('click', () => {
+        if (editingUnlocked) {
+          item.querySelector('.block-note-input')?.focus();
+          return;
+        }
+        editingNoteId = editingNoteId === block.id ? null : block.id;
+        renderBlocks();
+        if (editingNoteId) {
+          [...els.list.querySelectorAll('.block-card')].find((card) => card.dataset.id === block.id)
+            ?.querySelector('.block-note-input')?.focus();
+        }
       });
-      item.querySelector('.move-up').addEventListener('click', () => moveBlock(index, index - 1));
-      item.querySelector('.move-down').addEventListener('click', () => moveBlock(index, index + 1));
+      if (editingUnlocked) {
+        item.querySelector('.delete-button').addEventListener('click', () => {
+          freezeSchedule(getSchedule());
+          state.blocks.splice(index, 1);
+          if (editingNoteId === block.id) editingNoteId = null;
+          persist();
+          render();
+        });
+        item.querySelector('.move-up').addEventListener('click', () => moveBlock(index, index - 1));
+        item.querySelector('.move-down').addEventListener('click', () => moveBlock(index, index + 1));
+      }
       item.addEventListener('dragstart', (event) => {
         draggedId = block.id;
         item.classList.add('is-dragging');
@@ -342,13 +454,19 @@
         if (from >= 0 && to >= 0 && from !== to) moveBlock(from, to);
       });
       els.list.append(item);
+      resizeNoteTextarea(item.querySelector('.block-note-input'));
     });
+    updateCardHighlights();
     els.empty.hidden = state.blocks.length > 0;
     $('#add-block-wide').hidden = state.blocks.length === 0;
-    $('.list-hint').hidden = state.blocks.length < 2;
-    const totalSeconds = schedule.length ? Math.max(0, (schedule.at(-1).end - schedule[0].start) / 1000) : 0;
+    $('.list-hint').hidden = editingUnlocked && state.blocks.length < 2;
+    $('.list-hint').textContent = editingUnlocked
+      ? 'Húzd a blokkokat az átrendezéshez, vagy használd a nyilakat.'
+      : 'Szerkesztéshez oldd fel a zárolást; a jegyzeteket külön szerkesztheted.';
+    const firstStart = schedule.reduce((earliest, item) => !earliest || item.start < earliest ? item.start : earliest, null);
+    const lastEnd = schedule.reduce((latest, item) => !latest || item.end > latest ? item.end : latest, null);
+    const totalSeconds = firstStart && lastEnd ? Math.max(0, (lastEnd - firstStart) / 1000) : 0;
     els.total.textContent = `${Math.ceil(totalSeconds / 60)} perc`;
-    els.totalClock.textContent = formatDuration(totalSeconds);
   }
 
   function onBlockInput(event) {
@@ -356,22 +474,7 @@
     const block = state.blocks.find((entry) => entry.id === item.dataset.id);
     if (!block) return;
     if (event.target.matches('.block-start, .block-deadline') && event.type !== 'change') return;
-    if (event.target.matches('.block-duration') && event.type !== 'change') return;
     if (event.target.matches('.block-name-input')) block.name = event.target.value.slice(0, 100);
-    if (event.target.matches('.block-duration')) {
-      const value = Number(event.target.value);
-      if (!/^\d{1,4}$/.test(event.target.value) || !validMinutes(value)) {
-        const index = state.blocks.indexOf(block);
-        const current = getSchedule()[index];
-        event.target.value = current ? Math.round((current.end - current.start) / 60_000) : block.duration;
-        event.target.dataset.committedValue = event.target.value;
-        showToast('Az időtartam 0 és 1440 perc közötti egész szám lehet.');
-        return;
-      }
-      block.duration = value;
-      block.deadline = '';
-      event.target.dataset.committedValue = event.target.value;
-    }
     if (event.target.matches('.block-start')) {
       if (!isValidTime(event.target.value)) {
         const index = state.blocks.indexOf(block);
@@ -381,33 +484,47 @@
         showToast('Adj meg érvényes időpontot ÓÓ:PP formátumban, például 14:30.');
         return;
       }
+      const index = state.blocks.indexOf(block);
+      const currentSchedule = getSchedule();
+      const current = currentSchedule[index];
+      freezeSchedule(currentSchedule);
       block.startTime = event.target.value;
       event.target.dataset.committedValue = event.target.value;
-      block.deadline = '';
-      const index = state.blocks.indexOf(block);
-      const current = getSchedule()[index];
-      if (current) block.deadline = formatTime(new Date(current.start.getTime() + block.duration * 60_000));
+      if (current) {
+        block.deadline = formatTime(current.end);
+        const updated = getSchedule()[index];
+        if (updated) block.duration = Math.round((updated.end - updated.start) / 60_000);
+      }
     }
     if (event.target.matches('.block-deadline')) {
       const index = state.blocks.indexOf(block);
-      const current = getSchedule()[index];
+      const currentSchedule = getSchedule();
+      const current = currentSchedule[index];
       if (event.target.value && !isValidTime(event.target.value)) {
         event.target.value = current ? formatTime(current.end) : block.deadline;
         event.target.dataset.committedValue = event.target.value;
         showToast('Adj meg érvényes időpontot ÓÓ:PP formátumban, például 15:30.');
         return;
       }
+      freezeSchedule(currentSchedule);
       block.deadline = event.target.value;
       event.target.dataset.committedValue = event.target.value;
-      if (current && isValidTime(block.deadline)) block.duration = minutesBetweenTimes(formatTime(current.start), block.deadline);
+      if (current && isValidTime(block.deadline)) {
+        const updated = getSchedule()[index];
+        if (updated) block.duration = Math.round((updated.end - updated.start) / 60_000);
+      }
     }
-    if (event.target.matches('.block-note-input')) block.notes = event.target.value.slice(0, 2000);
+    if (event.target.matches('.block-note-input')) {
+      resizeNoteTextarea(event.target);
+      block.notes = event.target.value.slice(0, 2000);
+      item.querySelector('.note-edit-button').classList.toggle('has-note', Boolean(block.notes.trim()));
+    }
     persist();
-    if (event.target.matches('.block-duration, .block-start, .block-deadline')) render();
+    if (event.target.matches('.block-start, .block-deadline')) render();
     else {
       const index = state.blocks.indexOf(block);
       const heading = item.querySelector('.block-name-input');
-      if (index === currentIndex) els.activeName.textContent = heading.value || 'Névtelen blokk';
+      if (index === currentIndex && heading) els.activeName.textContent = heading.value || 'Névtelen blokk';
       updateNotes();
     }
   }
@@ -425,7 +542,9 @@
     let cursor = zonedDateTime(state.date, state.start, state.timeZone);
     return state.blocks.map((block, index) => {
       let start = new Date(cursor);
-      if (block.startTime) {
+      if (block.startTime && Number.isInteger(block.startDayOffset)) {
+        start = zonedDateTime(addCalendarDays(state.date, block.startDayOffset), block.startTime, state.timeZone);
+      } else if (block.startTime) {
         const cursorDate = dateInTimeZone(cursor, state.timeZone);
         start = zonedDateTime(cursorDate, block.startTime, state.timeZone);
         if (index > 0 && start < cursor && dateInTimeZone(start, state.timeZone) === cursorDate) {
@@ -446,24 +565,45 @@
     });
   }
 
+  function freezeSchedule(schedule) {
+    state.blocks.forEach((block, index) => {
+      const item = schedule[index];
+      if (!item) return;
+      setBlockTiming(block, item.start, item.end);
+    });
+  }
+
+  function sortBlocksBySchedule() {
+    const schedule = getSchedule();
+    const starts = new Map(state.blocks.map((block, index) => [block.id, schedule[index].start]));
+    state.blocks.sort((a, b) => starts.get(a.id) - starts.get(b.id));
+  }
+
+  function setBlockTiming(block, start, end) {
+    block.startTime = formatTime(start);
+    block.startDayOffset = calendarDayOffset(dateInTimeZone(start, state.timeZone), state.date);
+    block.deadline = formatTime(end);
+    block.duration = Math.round((end - start) / 60_000);
+  }
+
   function tick() {
     const nowTime = new Date();
     els.currentTime.textContent = new Intl.DateTimeFormat('hu-HU', { timeZone: state.timeZone, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(nowTime);
+    els.clockEventName.textContent = state.name;
+    els.clockEventName.hidden = !state.name;
     els.clockDate.textContent = new Intl.DateTimeFormat('hu-HU', { timeZone: state.timeZone, weekday: 'short', month: 'short', day: 'numeric' }).format(nowTime).replace(/\.$/, '');
     const schedule = getSchedule();
-    const start = schedule[0]?.start;
-    const end = schedule.at(-1)?.end;
-    const plannedSeconds = start && end ? Math.max(0, (end - start) / 1000) : 0;
+    const start = schedule.reduce((earliest, block) => !earliest || block.start < earliest ? block.start : earliest, null);
+    const end = schedule.reduce((latest, block) => !latest || block.end > latest ? block.end : latest, null);
     els.endTime.textContent = end ? formatDateTime(end) : '—';
-    els.totalClock.textContent = formatDuration(plannedSeconds);
 
     let active = -1;
     if (start && end && nowTime >= start && nowTime < end) {
-      active = schedule.findIndex((block) => nowTime >= block.start && nowTime < block.end);
+      active = schedule.reduce((current, block, index) => nowTime >= block.start && nowTime < block.end ? index : current, -1);
     }
     const next = active < 0 ? schedule.findIndex((block) => nowTime < block.start) : -1;
-    const elapsed = start ? Math.max(0, Math.min(plannedSeconds, Math.floor((nowTime - start) / 1000))) : 0;
-    els.elapsed.textContent = formatDuration(elapsed);
+    let progress = 0;
+    let progressState = 'idle';
 
     if (active >= 0) {
       const block = state.blocks[active];
@@ -471,8 +611,10 @@
       const durationSeconds = Math.max(0, (item.end - item.start) / 1000);
       const blockElapsed = Math.max(0, (nowTime - item.start) / 1000);
       const remaining = Math.max(0, Math.ceil((item.end - nowTime) / 1000));
+      els.elapsed.textContent = formatDuration(blockElapsed);
+      els.totalClock.textContent = formatDuration(durationSeconds);
       const alertSeconds = state.alertMinutes * 60;
-      const progress = Math.min(100, Math.max(0, (blockElapsed / durationSeconds) * 100));
+      progress = Math.min(100, Math.max(0, (blockElapsed / durationSeconds) * 100));
       const colorState = remaining <= alertSeconds ? 'red' : progress >= (2 / 3) * 100 ? 'orange' : 'green';
       els.activeLabel.textContent = 'MOST FUTÓ BLOKK';
       els.activeName.textContent = block.name || 'Névtelen blokk';
@@ -481,28 +623,41 @@
       els.countdownLabel.textContent = 'HÁTRALÉVŐ IDŐ';
       els.countdownWrap.dataset.state = colorState;
       els.phase.textContent = 'ÉLŐ';
+      els.livePill.classList.remove('is-waiting', 'is-ready', 'is-finished');
       els.livePill.classList.add('is-running');
-      els.livePill.classList.remove('is-waiting');
-      els.progressFill.style.width = `${progress}%`;
-      els.progressPercent.textContent = `${Math.floor(progress)}%`;
-      els.progress.setAttribute('aria-valuenow', String(Math.floor(progress)));
-      els.progress.dataset.state = colorState;
+      progressState = colorState;
+      els.progressTitle.textContent = 'AKTUÁLIS BLOKK';
       checkAlerts(block.id, remaining, alertSeconds);
     } else if (next >= 0) {
+      const waitStart = next > 0
+        ? schedule[next - 1].end
+        : zonedDateTime(state.date, state.start, state.timeZone);
+      const waitDuration = Math.max(0, (schedule[next].start - waitStart) / 1000);
+      const waitElapsed = Math.min(waitDuration, Math.max(0, (nowTime - waitStart) / 1000));
+      const secondsUntilNext = Math.max(0, Math.ceil((schedule[next].start - nowTime) / 1000));
+      els.elapsed.textContent = formatDuration(waitElapsed);
+      els.totalClock.textContent = formatDuration(waitDuration);
+      progress = waitDuration > 0 ? Math.min(100, (waitElapsed / waitDuration) * 100) : 0;
+      progressState = secondsUntilNext <= state.alertMinutes * 60 ? 'red' : progress >= (2 / 3) * 100 ? 'orange' : 'waiting';
+      els.progressTitle.textContent = 'KÖVETKEZŐ BLOKKIG';
       els.activeLabel.textContent = 'KÖVETKEZŐ BLOKK';
       els.activeName.textContent = state.blocks[next].name || 'Névtelen blokk';
       els.position.textContent = `${formatTime(schedule[next].start)}-kor kezdődik`;
-      els.countdown.textContent = formatClockCountdown(Math.max(0, Math.ceil((schedule[next].start - nowTime) / 1000)));
+      els.countdown.textContent = formatClockCountdown(secondsUntilNext);
       els.countdownLabel.textContent = 'KEZDÉSIG';
-      els.countdownWrap.dataset.state = 'waiting';
-      els.phase.textContent = 'KÉSZENLÉT';
-      els.livePill.classList.remove('is-running');
+      els.countdownWrap.dataset.state = secondsUntilNext <= state.alertMinutes * 60 ? 'red' : 'waiting';
+      els.phase.textContent = 'SZÜNET';
+      els.livePill.classList.remove('is-running', 'is-ready', 'is-finished');
       els.livePill.classList.add('is-waiting');
-      if (previousActive && previousActive !== 'finished' && state.vibration && navigator.vibrate) navigator.vibrate([250, 100, 250]);
+      if (previousActive && previousActive !== 'finished' && state.vibration && supportsVibration) requestVibration([250, 100, 250]);
       previousAlert = null;
       previousActive = null;
     } else if (schedule.length && end && nowTime >= end) {
-      if (previousActive && previousActive !== 'finished' && state.vibration && navigator.vibrate) navigator.vibrate([250, 100, 250]);
+      const lastBlock = schedule.reduce((latest, block) => block.end > latest.end ? block : latest, schedule[0]);
+      const lastDuration = Math.max(0, (lastBlock.end - lastBlock.start) / 1000);
+      els.elapsed.textContent = formatDuration(lastDuration);
+      els.totalClock.textContent = formatDuration(lastDuration);
+      if (previousActive && previousActive !== 'finished' && state.vibration && supportsVibration) requestVibration([250, 100, 250]);
       els.activeLabel.textContent = 'A TIMING VÉGET ÉRT';
       els.activeName.textContent = state.name || 'Köszönjük!';
       els.position.textContent = 'Minden blokk lefutott';
@@ -510,28 +665,35 @@
       els.countdownLabel.textContent = 'LEZÁRVA';
       els.countdownWrap.dataset.state = 'idle';
       els.phase.textContent = 'VÉGE';
-      els.livePill.classList.remove('is-running', 'is-waiting');
+      els.progressTitle.textContent = 'AKTUÁLIS BLOKK';
+      els.livePill.classList.remove('is-running', 'is-waiting', 'is-ready');
+      els.livePill.classList.add('is-finished');
       previousAlert = null;
       previousActive = 'finished';
     } else {
+      els.elapsed.textContent = formatDuration(0);
+      els.totalClock.textContent = formatDuration(0);
       els.activeLabel.textContent = 'KÖVETKEZŐ BLOKK';
       els.activeName.textContent = state.blocks.length ? 'Készen áll' : 'Állítsd össze a timingot';
       els.position.textContent = state.blocks.length ? `Kezdés · ${state.start} · ${state.date}` : 'A pontos idő alapján követi a menetrendet';
       els.countdown.textContent = '00:00';
       els.countdownLabel.textContent = 'HÁTRALÉVŐ IDŐ';
       els.countdownWrap.dataset.state = 'idle';
-      els.phase.textContent = 'KÉSZENLÉT';
-      els.livePill.classList.remove('is-running', 'is-waiting');
+      els.phase.textContent = 'SZÜNET';
+      els.livePill.classList.remove('is-running', 'is-waiting', 'is-finished');
+      els.livePill.classList.add('is-ready');
+      els.progressTitle.textContent = 'AKTUÁLIS BLOKK';
       previousAlert = null;
       previousActive = null;
     }
 
-    if (active < 0) {
-      els.progressFill.style.width = '0%';
-      els.progressPercent.textContent = '0%';
-      els.progress.setAttribute('aria-valuenow', '0');
-      els.progress.dataset.state = 'idle';
-    }
+    els.progressFill.style.width = `${progress}%`;
+    els.progressPercent.textContent = `${Math.floor(progress)}%`;
+    els.progress.setAttribute('aria-valuenow', String(Math.floor(progress)));
+    els.progress.setAttribute('aria-label', els.progressTitle.textContent === 'KÖVETKEZŐ BLOKKIG'
+      ? 'A várakozás eltelt ideje'
+      : 'Az aktuális blokk eltelt ideje');
+    els.progress.dataset.state = progressState;
     els.countdownWrap.dataset.long = els.countdown.textContent.split(':').length === 3 ? 'true' : 'false';
     if (active !== currentIndex) {
       currentIndex = active;
@@ -544,10 +706,21 @@
     updateCalendarNowLine(nowTime);
   }
 
+  function requestVibration(pattern) {
+    const accepted = navigator.vibrate(pattern);
+    if (accepted) {
+      vibrationErrorShown = false;
+    } else if (!vibrationErrorShown) {
+      showToast('A böngésző nem engedélyezte a rezgést.');
+      vibrationErrorShown = true;
+    }
+    return accepted;
+  }
+
   function checkAlerts(blockId, remaining, alertSeconds) {
-    if (previousActive && previousActive !== blockId && previousActive !== 'finished' && state.vibration && navigator.vibrate) navigator.vibrate([250, 100, 250]);
-    if (state.vibration && navigator.vibrate && alertSeconds > 0 && remaining <= alertSeconds && previousAlert !== blockId) {
-      navigator.vibrate(250);
+    if (previousActive && previousActive !== blockId && previousActive !== 'finished' && state.vibration && supportsVibration) requestVibration([250, 100, 250]);
+    if (state.vibration && supportsVibration && alertSeconds > 0 && remaining <= alertSeconds && previousAlert !== blockId) {
+      requestVibration(250);
       previousAlert = blockId;
     }
     previousActive = blockId;
@@ -555,12 +728,15 @@
   }
 
   function updateCardHighlights() {
-    [...els.list.children].forEach((item, index) => {
+    const schedule = getSchedule();
+    const nowTime = new Date();
+    [...els.list.querySelectorAll('.block-card')].forEach((item) => {
+      const index = Number(item.dataset.index);
       item.classList.toggle('is-current', index === currentIndex);
-      item.classList.toggle('is-next', index === currentIndex + 1);
+      item.classList.toggle('is-past', Boolean(schedule[index] && nowTime >= schedule[index].end));
     });
-    [...els.calendar.querySelectorAll('.calendar-block')].forEach((item, index) => {
-      item.classList.toggle('is-current', index === currentIndex);
+    [...els.calendar.querySelectorAll('.calendar-block')].forEach((item) => {
+      item.classList.toggle('is-current', Number(item.dataset.index) === currentIndex);
     });
   }
 
@@ -568,39 +744,172 @@
     const schedule = getSchedule();
     const nowTime = new Date();
     const finishedIndex = currentIndex < 0
-      ? schedule.reduce((last, block, index) => nowTime >= block.end ? index : last, -1)
+      ? schedule.reduce((last, block, index) => nowTime >= block.end && (last < 0 || block.end >= schedule[last].end) ? index : last, -1)
       : -1;
     const noteIndex = currentIndex >= 0 ? currentIndex : finishedIndex;
     const noteBlock = noteIndex >= 0 ? state.blocks[noteIndex] : null;
     const noteSchedule = noteIndex >= 0 ? schedule[noteIndex] : null;
-    const noteTag = currentIndex >= 0 ? 'MOST FUTÓ' : 'LEFUTOTT';
     const nextIndex = currentIndex >= 0 ? currentIndex + 1 : schedule.findIndex((block) => nowTime < block.start);
     const nextBlock = nextIndex >= 0 ? state.blocks[nextIndex] : null;
     const nextSchedule = nextIndex >= 0 ? schedule[nextIndex] : null;
-    els.notesCurrent.innerHTML = noteBlock ? noteCard(noteBlock, noteSchedule, 'current-note', noteTag) : '<p class="note-empty">Jelenleg nincs futó produkció.</p>';
-    els.notesNext.innerHTML = nextBlock ? noteCard(nextBlock, nextSchedule, 'next-note', 'KÖVETKEZŐ') : '<p class="note-empty">Nincs következő produkció.</p>';
-    els.compactCurrentNote.innerHTML = noteBlock ? noteCard(noteBlock, noteSchedule, 'current-note', noteTag) : '';
+    const inPause = currentIndex < 0 && noteIndex >= 0 && nextIndex >= 0;
+    const noteTag = currentIndex >= 0 ? 'JELENLEGI' : inPause ? 'SZÜNET' : 'LEFUTOTT';
+    const compactBlock = inPause ? nextBlock : noteBlock;
+    const compactSchedule = inPause ? nextSchedule : noteSchedule;
+    const compactClass = inPause ? 'next-note' : 'current-note';
+    const compactTag = inPause ? 'KÖVETKEZŐ' : noteTag;
+    const editorBlock = rightNoteEditor?.location === 'notes-current'
+      ? noteBlock
+      : rightNoteEditor?.location === 'compact-current-note' ? compactBlock
+      : rightNoteEditor?.location === 'notes-next' ? nextBlock : null;
+    if (rightNoteEditor && editorBlock?.id !== rightNoteEditor.blockId) rightNoteEditor = null;
+    els.notesCurrent.innerHTML = noteBlock
+      ? noteCard(noteBlock, noteSchedule, `current-note${inPause ? ' is-paused' : ''}`, noteTag, 'notes-current')
+      : '<p class="note-empty">Jelenleg nincs futó produkció.</p>';
+    els.notesNext.innerHTML = nextBlock
+      ? noteCard(nextBlock, nextSchedule, 'next-note', 'KÖVETKEZŐ', 'notes-next')
+      : '<p class="note-empty">Nincs következő produkció.</p>';
+    els.compactCurrentNote.innerHTML = compactBlock
+      ? noteCard(compactBlock, compactSchedule, compactClass, compactTag, 'compact-current-note')
+      : '';
     els.notesCount.textContent = String((noteBlock ? 1 : 0) + (nextBlock ? 1 : 0));
   }
 
-  function noteCard(block, schedule, className, tag) {
-    return `<article class="note-card ${className}">
+  function noteCard(block, schedule, className, tag, location) {
+    const isEditing = rightNoteEditor?.blockId === block.id && rightNoteEditor.location === location;
+    const noteMarkup = isEditing
+      ? `<textarea class="right-note-input" maxlength="2000" rows="3" aria-label="${escapeHtml(block.name || 'Blokk')} jegyzete" placeholder="Ehhez a blokkhoz még nincs jegyzet.">${escapeHtml(block.notes)}</textarea><button class="note-edit-done" type="button">Kész</button>`
+      : `<p class="note-text">${block.notes ? escapeHtml(block.notes) : 'Ehhez a blokkhoz még nincs jegyzet.'}</p>`;
+    return `<article class="note-card ${className}${isEditing ? ' is-editing' : ''}" data-block-id="${escapeHtml(block.id)}" title="Dupla kattintással szerkeszthető">
       <div class="note-card-heading">
         <div><div class="note-card-tag">${tag}</div><h3>${escapeHtml(block.name || 'Névtelen blokk')}</h3></div>
         <span class="note-time">${schedule ? `${formatTime(schedule.start)}–${formatTime(schedule.end)}` : ''}</span>
       </div>
-      <p class="note-text">${block.notes ? escapeHtml(block.notes) : 'Ehhez a blokkhoz még nincs jegyzet.'}</p>
+      ${noteMarkup}
     </article>`;
   }
+
+  [els.notesCurrent, els.notesNext, els.compactCurrentNote].forEach((container) => {
+    container.addEventListener('dblclick', (event) => {
+      const card = event.target.closest('.note-card');
+      if (!card || event.target.closest('.right-note-input, .note-edit-done')) return;
+      const blockId = card.dataset.blockId;
+      rightNoteEditor = { blockId, location: container.id };
+      updateNotes();
+      const textarea = [...container.querySelectorAll('.note-card')].find((item) => item.dataset.blockId === blockId)
+        ?.querySelector('.right-note-input');
+      resizeNoteTextarea(textarea);
+      textarea?.focus();
+    });
+    container.addEventListener('input', (event) => {
+      if (!event.target.matches('.right-note-input')) return;
+      const card = event.target.closest('.note-card');
+      const block = state.blocks.find((item) => item.id === card.dataset.blockId);
+      if (!block) return;
+      resizeNoteTextarea(event.target);
+      block.notes = event.target.value.slice(0, 2000);
+      persist();
+      const blockCard = [...els.list.querySelectorAll('.block-card')].find((item) => item.dataset.id === block.id);
+      blockCard?.querySelector('.note-edit-button')?.classList.toggle('has-note', Boolean(block.notes.trim()));
+    });
+    container.addEventListener('click', (event) => {
+      if (!event.target.closest('.note-edit-done')) return;
+      rightNoteEditor = null;
+      updateNotes();
+    });
+    container.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !event.target.matches('.right-note-input')) return;
+      rightNoteEditor = null;
+      updateNotes();
+    });
+  });
+
+  function updateCalendarSelectionClasses() {
+    els.calendar.querySelectorAll('.calendar-block').forEach((card) => {
+      card.classList.toggle('is-selected', selectedCalendarBlocks.has(card.dataset.id));
+    });
+  }
+
+  function updateCalendarMarquee(event) {
+    if (!calendarSelection || calendarSelection.pointerId !== event.pointerId) return;
+    const bounds = els.calendar.getBoundingClientRect();
+    const endX = Math.max(0, Math.min(els.calendar.clientWidth, event.clientX - bounds.left));
+    const endY = Math.max(0, Math.min(els.calendar.clientHeight, event.clientY - bounds.top));
+    const left = Math.min(calendarSelection.startX, endX);
+    const top = Math.min(calendarSelection.startY, endY);
+    const width = Math.abs(endX - calendarSelection.startX);
+    const height = Math.abs(endY - calendarSelection.startY);
+    if (width + height < 6) return;
+    calendarSelection.moved = true;
+    if (!calendarSelection.box) {
+      calendarSelection.box = document.createElement('div');
+      calendarSelection.box.className = 'calendar-selection-box';
+      calendarSelection.box.setAttribute('aria-hidden', 'true');
+      els.calendar.append(calendarSelection.box);
+    }
+    calendarSelection.box.style.left = `${left}px`;
+    calendarSelection.box.style.top = `${top}px`;
+    calendarSelection.box.style.width = `${width}px`;
+    calendarSelection.box.style.height = `${height}px`;
+    const selected = new Set(calendarSelection.baseSelection);
+    els.calendar.querySelectorAll('.calendar-block').forEach((card) => {
+      const cardRight = card.offsetLeft + card.offsetWidth;
+      const cardBottom = card.offsetTop + card.offsetHeight;
+      if (card.offsetLeft < left + width && cardRight > left && card.offsetTop < top + height && cardBottom > top) {
+        selected.add(card.dataset.id);
+      }
+    });
+    selectedCalendarBlocks = selected;
+    updateCalendarSelectionClasses();
+  }
+
+  els.calendar.addEventListener('pointerdown', (event) => {
+    if (!editingUnlocked || event.button !== 0 || event.target.closest('.calendar-block')) return;
+    const bounds = els.calendar.getBoundingClientRect();
+    calendarSelection = {
+      pointerId: event.pointerId,
+      startX: Math.max(0, Math.min(els.calendar.clientWidth, event.clientX - bounds.left)),
+      startY: Math.max(0, Math.min(els.calendar.clientHeight, event.clientY - bounds.top)),
+      additive: event.shiftKey,
+      baseSelection: event.shiftKey ? new Set(selectedCalendarBlocks) : new Set(),
+      moved: false,
+      box: null,
+    };
+    els.calendar.classList.add('is-selecting');
+    event.preventDefault();
+    els.calendar.setPointerCapture(event.pointerId);
+  });
+  els.calendar.addEventListener('pointermove', updateCalendarMarquee);
+  els.calendar.addEventListener('pointerup', (event) => {
+    if (!calendarSelection || calendarSelection.pointerId !== event.pointerId) return;
+    if (!calendarSelection.moved && !calendarSelection.additive) selectedCalendarBlocks = new Set();
+    calendarSelection.box?.remove();
+    calendarSelection = null;
+    els.calendar.classList.remove('is-selecting');
+    updateCalendarSelectionClasses();
+  });
+  els.calendar.addEventListener('pointercancel', (event) => {
+    if (!calendarSelection || calendarSelection.pointerId !== event.pointerId) return;
+    selectedCalendarBlocks = calendarSelection.baseSelection;
+    calendarSelection.box?.remove();
+    calendarSelection = null;
+    els.calendar.classList.remove('is-selecting');
+    updateCalendarSelectionClasses();
+  });
 
   function renderCalendar() {
     const schedule = getSchedule();
     const previousScrollTop = els.calendarScroll.scrollTop;
     const startOfDay = zonedDateTime(state.date, '00:00', state.timeZone);
-    const lastEnd = schedule.at(-1)?.end || new Date(startOfDay.getTime() + 24 * 60 * 60_000);
+    const lastEnd = schedule.reduce((latest, item) => item.end > latest ? item.end : latest, new Date(startOfDay.getTime() + 24 * 60 * 60_000));
     const hours = Math.max(24, Math.min(48, Math.ceil((lastEnd - startOfDay) / 3_600_000)));
+    const blockIds = new Set(state.blocks.map((block) => block.id));
+    selectedCalendarBlocks = new Set([...selectedCalendarBlocks].filter((id) => blockIds.has(id)));
     const dateLabel = new Intl.DateTimeFormat('hu-HU', { timeZone: state.timeZone, weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }).format(startOfDay);
     els.calendarDayLabel.textContent = dateLabel;
+    $('.calendar-hint').textContent = editingUnlocked
+      ? 'Üres területen húzva blokkokat jelölhetsz ki; húzd bármelyik kijelöltet a közös mozgatáshoz. A blokk széle az időtartamot állítja.'
+      : 'Oldd fel a zárolást a blokkok áthelyezéséhez vagy az időpontok szerkesztéséhez.';
     els.calendar.replaceChildren();
     els.calendarNowLine = null;
     els.calendar.style.height = `${hours * 52}px`;
@@ -616,16 +925,17 @@
 
     schedule.forEach((item, index) => {
       const top = ((item.start - startOfDay) / 3_600_000) * 52;
-      const height = Math.max(25, ((item.end - item.start) / 3_600_000) * 52);
+      const height = Math.max(1, ((item.end - item.start) / 3_600_000) * 52);
       if (top >= hours * 52 || top + height <= 0) return;
       const block = state.blocks[index];
       const durationMinutes = (item.end - item.start) / 60_000;
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = `calendar-block${index === currentIndex ? ' is-current' : ''}${durationMinutes < 45 ? ' is-compact' : ''}`;
+      card.className = `calendar-block${index === currentIndex ? ' is-current' : ''}${durationMinutes < 45 ? ' is-compact' : ''}${editingUnlocked ? ' is-editable' : ''}${selectedCalendarBlocks.has(block.id) ? ' is-selected' : ''}`;
       card.dataset.id = block.id;
+      card.dataset.index = String(index);
       card.style.top = `${Math.max(0, top)}px`;
-      card.style.height = `${Math.max(25, Math.min(height, hours * 52 - top))}px`;
+      card.style.height = `${Math.max(1, Math.min(height, hours * 52 - top))}px`;
       card.title = `${formatTime(item.start)}–${formatTime(item.end)} · Dupla kattintásra szerkesztés; húzd az áthelyezéshez, a széleit az időtartamhoz.`;
       card.setAttribute('aria-label', `${block.name}, ${formatTime(item.start)}–${formatTime(item.end)}. Húzd a blokkot áthelyezéshez, a felső vagy alsó szélét az időtartamhoz; dupla kattintással szerkesztheted az időpontokat.`);
       card.innerHTML = `
@@ -637,6 +947,10 @@
         event.preventDefault();
         calendarView = 'blocks';
         updateCalendarVisibility();
+        if (!editingUnlocked) {
+          showToast('Oldd fel a szerkesztés zárolását az időpontok módosításához.');
+          return;
+        }
         requestAnimationFrame(() => {
           const editor = [...els.list.children].find((entry) => entry.dataset.id === block.id);
           const startInput = editor?.querySelector('.block-start');
@@ -647,22 +961,43 @@
         });
       });
       card.addEventListener('pointerdown', (event) => {
-        if (event.button !== 0) return;
+        if (!editingUnlocked || event.button !== 0) return;
+        event.stopPropagation();
         const edge = event.target.closest('.calendar-resize-handle')?.dataset.edge || 'move';
+        if (edge === 'move' && !selectedCalendarBlocks.has(block.id)) {
+          if (event.shiftKey) selectedCalendarBlocks.add(block.id);
+          else selectedCalendarBlocks = new Set([block.id]);
+          updateCalendarSelectionClasses();
+        }
+        const dragIds = edge === 'move' ? [...selectedCalendarBlocks] : [block.id];
+        const dragItems = dragIds.map((id) => {
+          const index = state.blocks.findIndex((entry) => entry.id === id);
+          const scheduled = schedule[index];
+          const element = [...els.calendar.querySelectorAll('.calendar-block')].find((entry) => entry.dataset.id === id);
+          return {
+            id,
+            index,
+            top: ((scheduled.start - startOfDay) / 3_600_000) * 52,
+            height: ((scheduled.end - scheduled.start) / 3_600_000) * 52,
+            card: element,
+          };
+        }).filter((item) => item.card && item.index >= 0);
         calendarDrag = {
           id: block.id,
           pointerId: event.pointerId,
           startY: event.clientY,
           startTop: top,
           startHeight: height,
+          minTop: Math.min(...dragItems.map((item) => item.top)),
+          maxBottom: Math.max(...dragItems.map((item) => item.top + item.height)),
           duration: (item.end - item.start) / 60_000,
           delta: 0,
           edge,
-          card,
+          items: dragItems,
         };
         event.preventDefault();
         card.setPointerCapture(event.pointerId);
-        card.classList.add('is-dragging');
+        dragItems.forEach((dragItem) => dragItem.card.classList.add('is-dragging'));
       });
       card.addEventListener('pointermove', (event) => {
         if (!calendarDrag || calendarDrag.id !== block.id || calendarDrag.pointerId !== event.pointerId) return;
@@ -671,37 +1006,50 @@
           const earliestDelta = Math.ceil((-calendarDrag.startTop / 52 * 60) / 5) * 5;
           calendarDrag.delta = Math.max(Math.max(calendarDrag.duration - 1440, earliestDelta), Math.min(calendarDrag.duration - 5, movement));
           card.style.top = `${Math.max(0, calendarDrag.startTop + (calendarDrag.delta / 60) * 52)}px`;
-          card.style.height = `${Math.max(25, calendarDrag.startHeight - (calendarDrag.delta / 60) * 52)}px`;
+          card.style.height = `${Math.max(1, calendarDrag.startHeight - (calendarDrag.delta / 60) * 52)}px`;
         } else if (calendarDrag.edge === 'end') {
           const latestDelta = Math.floor(((hours * 52 - top - calendarDrag.startHeight) / 52 * 60) / 5) * 5;
           calendarDrag.delta = Math.max(5 - calendarDrag.duration, Math.min(Math.min(1440 - calendarDrag.duration, latestDelta), movement));
-          card.style.height = `${Math.max(25, calendarDrag.startHeight + (calendarDrag.delta / 60) * 52)}px`;
+          card.style.height = `${Math.max(1, calendarDrag.startHeight + (calendarDrag.delta / 60) * 52)}px`;
         } else {
-          const earliestDelta = Math.ceil((-top / 52 * 60) / 5) * 5;
-          const latestDelta = Math.floor(((hours * 52 - top - height) / 52 * 60) / 5) * 5;
+          const earliestDelta = Math.ceil((-calendarDrag.minTop / 52 * 60) / 5) * 5;
+          const latestDelta = Math.floor(((hours * 52 - calendarDrag.maxBottom) / 52 * 60) / 5) * 5;
           calendarDrag.delta = Math.max(earliestDelta, Math.min(latestDelta, movement));
-          card.style.top = `${Math.max(0, calendarDrag.startTop + (calendarDrag.delta / 60) * 52)}px`;
+          calendarDrag.items.forEach((dragItem) => {
+            dragItem.card.style.top = `${Math.max(0, dragItem.top + (calendarDrag.delta / 60) * 52)}px`;
+          });
         }
       });
       card.addEventListener('pointerup', (event) => {
         if (!calendarDrag || calendarDrag.id !== block.id || calendarDrag.pointerId !== event.pointerId) return;
         const drag = calendarDrag;
         calendarDrag = null;
-        card.classList.remove('is-dragging');
+        drag.items.forEach((dragItem) => dragItem.card.classList.remove('is-dragging'));
         if (drag.delta) {
-          const shift = drag.edge === 'move' ? drag.delta : 0;
-          const startShift = drag.edge === 'start' ? drag.delta : shift;
-          const endShift = drag.edge === 'end' ? drag.delta : shift;
-          const newStart = new Date(item.start.getTime() + startShift * 60_000);
-          const newEnd = new Date(item.end.getTime() + endShift * 60_000);
-          block.startTime = formatTime(newStart);
-          block.duration = Math.max(0, Math.round((newEnd - newStart) / 60_000));
-          block.deadline = formatTime(newEnd);
+          freezeSchedule(schedule);
+          if (drag.edge === 'move') {
+            drag.items.forEach((dragItem) => {
+              const movedBlock = state.blocks[dragItem.index];
+              const scheduled = schedule[dragItem.index];
+              const shift = drag.delta * 60_000;
+              setBlockTiming(movedBlock, new Date(scheduled.start.getTime() + shift), new Date(scheduled.end.getTime() + shift));
+            });
+          } else {
+            const startShift = drag.edge === 'start' ? drag.delta : 0;
+            const endShift = drag.edge === 'end' ? drag.delta : 0;
+            setBlockTiming(
+              block,
+              new Date(item.start.getTime() + startShift * 60_000),
+              new Date(item.end.getTime() + endShift * 60_000),
+            );
+          }
+          sortBlocksBySchedule();
           persist();
           render();
         }
       });
       card.addEventListener('pointercancel', () => {
+        calendarDrag?.items.forEach((dragItem) => dragItem.card.classList.remove('is-dragging'));
         calendarDrag = null;
         renderCalendar();
       });
@@ -805,6 +1153,12 @@
     return `${result.getUTCFullYear()}-${String(result.getUTCMonth() + 1).padStart(2, '0')}-${String(result.getUTCDate()).padStart(2, '0')}`;
   }
 
+  function calendarDayOffset(date, baseDate) {
+    const [year, month, day] = date.split('-').map(Number);
+    const [baseYear, baseMonth, baseDay] = baseDate.split('-').map(Number);
+    return Math.round((Date.UTC(year, month - 1, day) - Date.UTC(baseYear, baseMonth - 1, baseDay)) / 86_400_000);
+  }
+
   function formatDuration(seconds) {
     const safeSeconds = Math.max(0, Math.floor(seconds));
     const hours = Math.floor(safeSeconds / 3600);
@@ -812,6 +1166,15 @@
     const remaining = safeSeconds % 60;
     if (hours > 0) return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(remaining).padStart(2, '0')}`;
     return `${String(minutes).padStart(2, '0')}:${String(remaining).padStart(2, '0')}`;
+  }
+
+  function formatBlockDuration(seconds) {
+    const minutes = Math.max(0, Math.round(seconds / 60));
+    const hours = Math.floor(minutes / 60);
+    const remainingMinutes = minutes % 60;
+    if (hours && remainingMinutes) return `${hours} óra ${remainingMinutes} perc`;
+    if (hours) return `${hours} óra`;
+    return `${minutes} perc`;
   }
 
   function formatClockCountdown(seconds) {
@@ -1148,15 +1511,8 @@
     if (!copied) throw new Error('A másolás nem támogatott ebben a böngészőben.');
   }
 
-  async function updateWakeLock() {
-    if (state.keepAwake && document.visibilityState === 'visible' && !('wakeLock' in navigator)) {
-      if (!wakeLockErrorShown) {
-        showToast('A képernyő ébren tartását ez a böngésző nem támogatja.');
-        wakeLockErrorShown = true;
-      }
-      return;
-    }
-    if (!state.keepAwake || document.visibilityState !== 'visible') {
+  async function updateWakeLock(notifyOnFailure = false) {
+    if (!supportsWakeLock || !state.keepAwake || document.visibilityState !== 'visible') {
       if (wakeLock) {
         await wakeLock.release();
         wakeLock = null;
@@ -1169,12 +1525,27 @@
       wakeLockErrorShown = false;
       wakeLock.addEventListener('release', () => { wakeLock = null; });
     } catch (error) {
-      if (!wakeLockErrorShown) {
+      if (notifyOnFailure || !wakeLockErrorShown) {
         console.warn('A képernyő ébren tartása nem érhető el.', error);
         showToast('A képernyő ébren tartását a böngésző nem engedélyezte.');
         wakeLockErrorShown = true;
       }
+      if (notifyOnFailure) {
+        state.keepAwake = false;
+        els.keepAwake.checked = false;
+        persist();
+      }
     }
+  }
+
+  function syncFullscreenButton() {
+    const active = document.fullscreenElement === els.clockPanel || document.webkitFullscreenElement === els.clockPanel;
+    const label = !supportsFullscreen
+      ? 'A teljes képernyős mód nem támogatott ebben a böngészőben'
+      : active ? 'Kilépés a teljes képernyőből' : 'A középső panel nagyítása';
+    els.fullscreenButton.setAttribute('aria-label', label);
+    els.fullscreenButton.title = label;
+    els.fullscreenButton.setAttribute('aria-pressed', String(active));
   }
 
   function toggleTextPanel(force) {
@@ -1188,6 +1559,17 @@
   $('#add-block').addEventListener('click', addBlock);
   $('#add-block-wide').addEventListener('click', addBlock);
   $('#empty-add').addEventListener('click', addBlock);
+  els.editLock.addEventListener('click', () => {
+    editingUnlocked = !editingUnlocked;
+    updateEditLockButton();
+    renderBlocks();
+    renderCalendar();
+  });
+  els.settingsToggle.addEventListener('click', () => {
+    const expanded = els.settingsToggle.getAttribute('aria-expanded') === 'true';
+    els.settingsToggle.setAttribute('aria-expanded', String(!expanded));
+    els.settingsFields.hidden = expanded;
+  });
   $('#new-timing-button').addEventListener('click', () => {
     const confirmed = window.confirm('Biztosan új, üres timingot szeretnél kezdeni? A jelenlegi timing automatikusan mentve van ebben a böngészőben, de az üres timing lecseréli. Ha később is szükséged lehet rá, előbb másold ki szövegként vagy készíts róla megosztási linket. Folytatod?');
     if (!confirmed) return;
@@ -1257,12 +1639,17 @@
   els.keepAwake.addEventListener('change', () => {
     state.keepAwake = els.keepAwake.checked;
     persist();
-    updateWakeLock();
+    updateWakeLock(true);
   });
   els.vibration.addEventListener('change', () => {
     state.vibration = els.vibration.checked;
+    if (state.vibration && !requestVibration(0)) {
+      state.vibration = false;
+      els.vibration.checked = false;
+      persist();
+      return;
+    }
     persist();
-    if (state.vibration && !navigator.vibrate) showToast('A rezgést ez az eszköz vagy böngésző nem támogatja.');
   });
   $('#import-export-button').addEventListener('click', () => toggleTextPanel());
   $('#close-text-panel').addEventListener('click', () => toggleTextPanel(false));
@@ -1295,16 +1682,28 @@
     }
   });
   $('#fullscreen-button').addEventListener('click', async () => {
+    if (!supportsFullscreen) {
+      showToast('A teljes képernyős mód nem támogatott ebben a böngészőben.');
+      return;
+    }
     try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen();
-      else if (document.documentElement.webkitRequestFullscreen) document.documentElement.webkitRequestFullscreen();
+      const active = document.fullscreenElement === els.clockPanel || document.webkitFullscreenElement === els.clockPanel;
+      if (active) {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+        return;
+      }
+      if (els.clockPanel.requestFullscreen) await els.clockPanel.requestFullscreen();
+      else if (els.clockPanel.webkitRequestFullscreen) els.clockPanel.webkitRequestFullscreen();
       else showToast('A teljes képernyős mód nem támogatott ebben a böngészőben.');
     } catch (error) {
       console.warn('A teljes képernyős mód indítása nem sikerült.', error);
       showToast('A teljes képernyős módot a böngésző nem engedélyezte.');
     }
   });
+  document.addEventListener('fullscreenchange', syncFullscreenButton);
+  document.addEventListener('webkitfullscreenchange', syncFullscreenButton);
+  syncFullscreenButton();
   document.addEventListener('visibilitychange', updateWakeLock);
   window.addEventListener('load', updateWakeLock);
   window.addEventListener('focus', updateWakeLock);

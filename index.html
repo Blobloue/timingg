@@ -35,10 +35,19 @@
               <p class="eyebrow">MAI MENETREND</p>
               <h1 id="timing-heading">Timing</h1>
             </div>
-            <button class="icon-button add-button" id="add-block" type="button" aria-label="Új blokk hozzáadása" title="Új blokk hozzáadása"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg></button>
+            <div class="panel-heading-actions">
+              <button class="icon-button edit-lock-button" id="edit-lock-button" type="button" aria-label="Szerkesztés zárolva" aria-pressed="true" title="Szerkesztés feloldása">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="9" width="12" height="9" rx="2"/><path d="M6.5 9V6a3.5 3.5 0 0 1 7 0v3"/></svg>
+              </button>
+              <button class="icon-button add-button" id="add-block" type="button" aria-label="Új blokk hozzáadása" title="Új blokk hozzáadása" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg></button>
+            </div>
           </div>
 
-          <div class="event-fields">
+          <button class="settings-toggle" id="settings-toggle" type="button" aria-expanded="true" aria-controls="event-fields">
+            <span>Beállítások</span>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7.5 5 5 5-5"/></svg>
+          </button>
+          <div class="event-fields" id="event-fields">
             <label class="field-label" for="event-name">Nap / esemény neve</label>
             <input id="event-name" class="text-input event-name" type="text" maxlength="80" placeholder="pl. Fesztivál — szombat">
             <div class="date-time-fields">
@@ -62,12 +71,12 @@
           </div>
 
           <div class="schedule-tabs" role="tablist" aria-label="Bal oldali nézet">
-            <button class="schedule-tab" id="blocks-tab" type="button" role="tab" aria-selected="false" aria-controls="blocks-view" data-view="blocks">Blokkok</button>
-            <button class="schedule-tab is-selected" id="calendar-tab" type="button" role="tab" aria-selected="true" aria-controls="calendar-view" data-view="calendar">Napi naptár</button>
+            <button class="schedule-tab" id="blocks-tab" type="button" role="tab" aria-selected="false" aria-controls="blocks-view" data-view="blocks"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h10"/><circle cx="3.5" cy="5" r=".7"/><circle cx="3.5" cy="10" r=".7"/><circle cx="3.5" cy="15" r=".7"/></svg><span>Lista</span></button>
+            <button class="schedule-tab is-selected" id="calendar-tab" type="button" role="tab" aria-selected="true" aria-controls="calendar-view" data-view="calendar"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.5" width="14" height="13" rx="2"/><path d="M6.5 2.5v4M13.5 2.5v4M3 8h14"/></svg><span>Naptár</span></button>
           </div>
           <section class="blocks-view" id="blocks-view" role="tabpanel" aria-labelledby="blocks-tab" hidden>
             <div class="blocks-heading">
-              <span>BLOKKOK</span>
+              <span>LISTA</span>
               <span id="total-duration" class="total-duration">0 perc</span>
             </div>
             <ol class="block-list" id="block-list" aria-label="Timing blokkok"></ol>
@@ -75,7 +84,7 @@
               <span class="empty-icon" aria-hidden="true">↳</span>
               <p>Még nincs blokk a timingban.</p>
               <button class="text-button" id="empty-add" type="button">Adj hozzá egyet</button>
-              <span class="or-import">vagy illeszd be a kapott timingot</span>
+              <span class="or-import">Oldd fel a zárolást a szerkesztéshez, vagy illeszd be a kapott timingot.</span>
             </div>
             <button class="add-block-wide" id="add-block-wide" type="button"><span aria-hidden="true">+</span> Blokk hozzáadása</button>
             <p class="list-hint">Húzd a blokkokat az átrendezéshez, vagy használd a nyilakat.</p>
@@ -91,8 +100,11 @@
 
         <section class="panel clock-panel" aria-labelledby="clock-heading">
           <div class="clock-topline">
-            <span class="live-pill"><span class="live-dot"></span><span id="phase-label">KÉSZENLÉT</span></span>
-            <span class="clock-date" id="clock-date">—</span>
+            <span class="live-pill"><span class="live-dot"></span><span id="phase-label">SZÜNET</span></span>
+            <span class="clock-event-meta">
+              <span class="clock-event-name" id="clock-event-name" hidden></span>
+              <span class="clock-date" id="clock-date">—</span>
+            </span>
           </div>
           <div class="clock-current-time" id="current-time" aria-label="Pontos idő">00:00:00</div>
           <div class="clock-rule"></div>
@@ -104,7 +116,7 @@
             <div class="countdown" id="countdown">00:00</div>
           </div>
           <div class="progress-section">
-            <div class="progress-caption"><span>AKTUÁLIS BLOKK</span><span id="progress-percent">0%</span></div>
+            <div class="progress-caption"><span id="progress-title">AKTUÁLIS BLOKK</span><span id="progress-percent">0%</span></div>
             <div class="progress-track" id="block-progress" role="progressbar" aria-label="Az aktuális blokk eltelt ideje" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-state="idle">
               <div class="progress-fill" id="progress-fill"></div>
             </div>
@@ -135,7 +147,7 @@
                 <span class="toggle"><input id="vibration" type="checkbox"><span class="toggle-track"></span></span>
                 <span>Rezgés</span>
               </label>
-              <button class="icon-button fullscreen-button" id="fullscreen-button" type="button" aria-label="Teljes képernyő" title="Teljes képernyő">
+              <button class="icon-button fullscreen-button" id="fullscreen-button" type="button" aria-label="A középső panel nagyítása" title="A középső panel nagyítása">
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4"/></svg>
               </button>
             </div>
@@ -151,8 +163,8 @@
             <span class="notes-count" id="notes-count">0</span>
           </div>
           <section class="notes-view" id="notes-view">
-            <div class="notes-current" id="notes-current"></div>
-            <div class="notes-next" id="notes-next"></div>
+            <div class="notes-current" id="notes-current" aria-label="Jelenlegi blokk jegyzetei"></div>
+            <div class="notes-next" id="notes-next" aria-label="Következő blokk jegyzetei"></div>
             <div class="notes-tip">
               <span class="notes-tip-icon" aria-hidden="true">i</span>
               <p>A beállás és a koncert jegyzeteit külön-külön, az adott blokk bal oldali kártyáján szerkesztheted.</p>
